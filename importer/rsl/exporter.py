@@ -44,7 +44,8 @@ def copy_files(manifest, gamedir, files, extra, progress, put, workdir):
             if rel in convert:
                 progress(done, len(todo), rel, "re-encoding %d/%d" % (recode.index(rel) + 1, len(recode)))
                 target = os.path.join(workdir, "reencoded" + os.path.splitext(rel)[1])
-                error = reencode(source, target, convert[rel])
+                codec, dims = convert[rel] if isinstance(convert[rel], tuple) else (convert[rel], None)
+                error = reencode(source, target, codec, dims)
                 if error:
                     del convert[rel]
                     manifest["performance"]["issues"].append("%s: re-encoding failed (%s); copied unchanged" % (rel, error))

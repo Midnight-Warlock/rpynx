@@ -499,7 +499,8 @@ class ImporterTest(unittest.TestCase):
         dest = os.path.join(out, "switch", "renpy-loader", "games", "fake-quest")
         with open(os.path.join(dest, "manifest.json"), encoding="utf-8") as f:
             m = json.load(f)
-        self.assertEqual(m["performance"]["converted"], {"video/fast.webm": "vp9"})
+        self.assertEqual(m["performance"]["converted"],
+                         {"video/fast.webm": ["vp9", None], "video/big.mp4": ["h264", [1920, 1080]]})
         self.assertEqual(m["suggested_options"], {}, "already optimized")
         self.assertNotIn("above 30 fps", "\n".join(m["performance"]["issues"]))
         self.assertIn("video/fast.webm 1296x720 vp9 30 fps (was 60)", "\n".join(m["performance"]["issues"]))

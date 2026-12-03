@@ -125,7 +125,10 @@ def performance(gamedir, files, warnings, optimize, workdir=None):
         v = probe_video(ffprobe, path)
         if not v:
             continue
-        can_fix = v["fps"] > MAX_VIDEO_FPS + 0.5 and v["codec"] in ENCODERS and not v["alpha"]
+        # within ~5% of the handheld area the extra decode cost is noise: only
+        # genuinely larger videos are worth a re-encode (1296x720, 1% over, stays).
+        overbig = v["width"] * v["height"] > int(SWITCH_SCREEN[0] * SWITCH_SCREEN[1] * 1.05)
+        can_fix = (v["fps"] > MAX_VIDEO_FPS + 0.5 or overbig) and v["codec"] in ENCODERS and not v["alpha"]
         fixable = optimize and can_fix
         # Label what the export will hold: a re-encoded video is MAX_VIDEO_FPS.
         fps = "%d fps (was %.0f)" % (MAX_VIDEO_FPS, v["fps"]) if fixable else "%.0f fps" % v["fps"]
@@ -137,11 +140,13 @@ def performance(gamedir, files, warnings, optimize, workdir=None):
             os.remove(path)
         if v["fps"] > MAX_VIDEO_FPS + 0.5:
             if fixable:
-                convert[rel] = v["codec"]
+                convert[rel] = (v["codec"], (v["width"], v["height"]) if overbig else None)
             else:
                 (unfixable if optimize else fast).append(label)
             if can_fix and not optimize:
                 would_fix.append(rel)
+        elif fixable and overbig:
+            convert[rel] = (v["codec"], (v["width"], v["height"]))
         if v["width"] * v["height"] > DOCKED_SCREEN[0] * DOCKED_SCREEN[1]:
             huge.append(label)
         elif v["width"] * v["height"] > SWITCH_SCREEN[0] * SWITCH_SCREEN[1]:
@@ -155,33 +160,40 @@ def performance(gamedir, files, warnings, optimize, workdir=None):
         issues.append("%d videos above %d fps that --optimize cannot re-encode (alpha or codec): %s"
                       % (len(unfixable), MAX_VIDEO_FPS, examples(unfixable, 2)))
     if huge:
-        issues.append("%d videos above 1920x1080 (%s): too heavy to decode smoothly on the Switch; "
-                      "not shrunk automatically, because the game may show them at their own size"
+        issues.append("%d videos above 1920x1080 (%s): --optimize re-encodes them to the "
+                      "1280x720 screen; without it they cost too much to decode smoothly"
                       % (len(huge), examples(huge, 2)))
     if large:
         issues.append("%d videos above the 1280x720 handheld screen (%s): about twice the decoding "
-                      "work of 720p" % (len(large), examples(large, 2)))
+                      "work of 720p; --optimize re-encodes them to the handheld size"
+                      % (len(large), examples(large, 2)))
     if heavy:
         issues.append("%d videos in HEVC/AV1 (%s): the most expensive to decode in software"
                       % (len(heavy), examples(heavy, 2)))
     if convert:
-        warnings.append("--optimize re-encodes %d videos at %d fps (same size, constant quality): %s"
-                        % (len(convert), MAX_VIDEO_FPS, examples(convert, 3)))
+        warnings.append("--optimize re-encodes %d videos at %d fps, scaled to the 1280x720 screen, constant "
+                        "quality: %s" % (len(convert), MAX_VIDEO_FPS, examples(convert, 3)))
     if extra:
         warnings.append("%d of them come from archives and are exported as loose files, which Ren'Py "
                         "loads before the archive copy" % len(extra))
     return issues, convert, extra, coverage, would_fix
 
 
-def reencode(source, target, codec):
-    """Re-encode a video at MAX_VIDEO_FPS with the same codec family and size; audio is
-    copied. Returns an error string, or None."""
+def reencode(source, target, codec, size=None):
+    """Re-encode a video at MAX_VIDEO_FPS with the same codec family; audio is copied.
+    size = (width, height) of the source as probed: when it exceeds the 1280x720
+    handheld screen the video is scaled down to it (the Switch decodes video in
+    software, and 1080p costs about twice what 720p does). scale=1280:-2 keeps the
+    aspect and lands on a 720p-class frame. Returns an error string, or None."""
     ffmpeg = find_tool(FFMPEG)
     if not ffmpeg:
         return "FFmpeg not found"
     tmp = target + ".part" + os.path.splitext(target)[1]
+    vf = "fps=%d" % MAX_VIDEO_FPS
+    if size:
+        vf += ",scale=1280:-2" if size[0] >= size[1] else ",scale=-2:720"
     r = run([ffmpeg, "-v", "error", "-y", "-i", source, "-map", "0:v:0", "-map", "0:a?",
-             "-vf", "fps=%d" % MAX_VIDEO_FPS] + ENCODERS[codec] + ["-c:a", "copy", tmp])
+             "-vf", vf] + ENCODERS[codec] + ["-c:a", "copy", tmp])
     if r.returncode != 0:
         if os.path.exists(tmp):
             os.remove(tmp)
