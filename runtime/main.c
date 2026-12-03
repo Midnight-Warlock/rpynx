@@ -72,11 +72,44 @@ static void last_line(const char *path, char *out, size_t len)
  * an optimisation actually lowers temperature (user report: "it gets warm"). */
 #define TELEMETRY_S 30
 
+/* Mapped bytes inside the process's heap region: the same region the loader's
+ * heap audit walks (app/diagnostics/procinfo.c), read-only here. Every memory
+ * region of the heap that is not unmapped counts, so growth in any bucket -
+ * surfaces, GL driver buffers, decoder pools - shows in this one number. */
+static void heap_totals(u64 *mapped, u64 *total)
+{
+    u64 base = 0, addr;
+    if (R_FAILED(svcGetInfo(&base, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0))) {
+        *mapped = *total = 0;
+        return;
+    }
+    if (R_FAILED(svcGetInfo(total, InfoType_HeapRegionSize, CUR_PROCESS_HANDLE, 0))) {
+        *total = 0;
+        return;
+    }
+    *mapped = 0;
+    for (addr = base; addr < base + *total;) {
+        MemoryInfo mi;
+        u32 pi;
+        if (R_FAILED(svcQueryMemory(&mi, &pi, addr)) || mi.size == 0)
+            break;
+        u64 lo = mi.addr < base ? base : mi.addr;
+        u64 hi = mi.addr + mi.size > base + *total ? base + *total : mi.addr + mi.size;
+        if (mi.type != MemType_Unmapped && hi > lo)
+            *mapped += hi - lo;
+        addr = mi.addr + mi.size;
+    }
+}
+
 static void log_telemetry(int secs, rsl_telemetry *t)
 {
     char line[200];
+    u64 mapped = 0, total = 0;
     rsl_telemetry_line(t, line, sizeof line);
     rsl_log("telemetry %4d s: %s", secs, line);
+    heap_totals(&mapped, &total);
+    rsl_log("telemetry %4d s: heap %llu MiB mapped of %llu MiB region", secs,
+            (unsigned long long)(mapped >> 20), (unsigned long long)(total >> 20));
 }
 
 /* Wait for the Python thread on the main thread. At each time in dump_at

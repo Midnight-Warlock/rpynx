@@ -1,6 +1,8 @@
 """Diagnostics for hardware tests, for rsl_bridge: saves and loads go to python.txt
 with the script line, so a test can check from the log that a load returns to the
 line that was saved (runs 25-26)."""
+import time
+
 import renpy
 
 _report_load = False
@@ -30,8 +32,55 @@ def report_load():
         print("rsl: loaded, now at %s" % where(), flush=True)
 
 
+# Movie-path diagnostics for the video fault: the texture-identity trace wraps
+# renpy.display.video.get_movie_texture (call sites resolve the module global at
+# runtime, so reassignment is live). It counts frames and texture-object switches:
+# the user-observed flicker alternates between the movie frame and a stale still,
+# which should show up as high switch counts or id churn. The 30 s line reads the
+# accounting added to renpy/pygame/surface.pyx (patches/0002): leak_warns counts
+# the not-owned warning branch, where the ffmedia frame wrappers collect.
+
+_movie = {"calls": 0, "t0": None, "prev": None, "switches": 0}
+
+def movie_frames():
+    return _movie["calls"]
+
+def movie_switches():
+    return _movie["switches"]
+
+def movie_trace():
+    video = renpy.display.video
+    orig = video.get_movie_texture
+    surfmod = renpy.pygame.surface
+
+    def traced(channel, mask_channel=None, side_mask=False, mipmap=None):
+        rv = orig(channel, mask_channel, side_mask, mipmap)
+        s = _movie
+        if s["t0"] is None:
+            s["t0"] = time.monotonic()
+        s["calls"] += 1
+        tex = rv[0]
+        tid = id(tex) if tex is not None else 0
+        if s["prev"] is not None and tid != s["prev"]:
+            s["switches"] += 1
+        s["prev"] = tid
+        now = time.monotonic()
+        if now - s["t0"] >= 30.0:
+            s["t0"] = now
+            print("rsl: movie %d frames, %d texture switches in 30 s" % (s["calls"], s["switches"]), flush=True)
+            print("rsl: surfaces live=%s total=%s leakwarns=%s" % (
+                getattr(surfmod, "live_count", "?"), getattr(surfmod, "total_size", "?"),
+                getattr(surfmod, "leak_warns", "?")), flush=True)
+        if s["calls"] % 90 == 0:
+            print("rsl: movie frame %d tex %s new %s" % (s["calls"], tid, int(bool(rv[1]))), flush=True)
+        return rv
+
+    traced._rsl = True
+    video.get_movie_texture = traced
+
 def install():
     """Runs from rsl_bridge's display setup, once the game's config exists."""
+    movie_trace()
     loadsave = renpy.loadsave
     if not getattr(loadsave.save, "_rsl", False):
         save, load = loadsave.save, loadsave.load

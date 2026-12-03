@@ -1,0 +1,49 @@
+--- a/renpy/pygame/surface.pyx
++++ b/renpy/pygame/surface.pyx
+@@ -50,6 +50,12 @@
+ # The total size of all allocated surfaces
+ total_size = 0
+ 
++# Diagnostics added for the rpynx runtime: how many wrapped surfaces are live right
++# now, and how many have been collected in the not-owned warning branch. Both are
++# read from the boot modules into the runtime log (see runbook).
++live_count = 0
++leak_warns = 0
++
+ cdef class Surface:
+ 
+     def __cinit__(self):
+@@ -59,11 +65,12 @@
+         self.has_alpha = False
+ 
+     def __dealloc__(self):
+-        global total_size
++        global total_size, live_count, leak_warns
+ 
+         if self.surface and self.owns_surface:
+             if total_size:
+                 total_size -= self.surface.pitch * self.surface.h
++            live_count -= 1
+ 
+             SDL_FreeSurface(self.surface)
+             return
+@@ -73,6 +80,7 @@
+             SDL_FreeSurface(self.surface)
+             return
+ 
++        leak_warns += 1
+         warnings.warn("Memory leak via Surface in renpy.pygame.")
+ 
+     def __sizeof__(self):
+@@ -172,9 +180,10 @@
+         self.surface = surface
+         self.owns_surface = True
+ 
+-        global total_size
++        global total_size, live_count
+ 
+         total_size += self.surface.pitch * self.surface.h
++        live_count += 1
+ 
+     def __repr__(self):
+         return "<Surface({}x{}x{})>".format(self.surface.w, self.surface.h, self.surface.format.BitsPerPixel)
