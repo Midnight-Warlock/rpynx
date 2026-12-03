@@ -1,13 +1,14 @@
 --- a/renpy/display/video.py
 +++ b/renpy/display/video.py
-@@ -153,8 +153,18 @@
+@@ -153,8 +153,19 @@
      return fullscreen
  
  
-+# Textures reused across frames, per movie channel. The GL upload happens
-+# into the same texture object, avoiding the per-frame texture create and
-+# delete churn that GL drivers with late name recycling (the Switch's) turn
-+# into stale sampling - the video flicker - and growing VRAM - the OOM.
++# Textures reused across frames, per movie channel. The frame is registered
++# onto the same texture object and the loader's texture-push step uploads it
++# in place, so no texture is created or deleted per frame - on GL drivers
++# with late name recycling (the Switch's) the per-frame churn turns into
++# stale sampling - the video flicker - and growing VRAM - the OOM.
 +movie_textures = { }
 +
  def get_movie_texture(channel, mask_channel=None, side_mask=False, mipmap=None):
@@ -19,23 +20,29 @@
          return None, False
  
      if mipmap is None:
-@@ -193,7 +203,20 @@
+@@ -193,7 +204,25 @@
  
      if surf is not None:
          renpy.display.render.mutated_surface(surf)
+-        tex = renpy.display.draw.load_texture(surf, True, {"mipmap": mipmap})
 +
 +        if not renpy.emscripten:
-+            # Reuse the per-channel texture: the frame is uploaded into the
-+            # same object (load_update returns False only when the texture
-+            # cannot be updated in place, e.g. a size change), so every frame
-+            # samples a live texture instead of one GL may have recycled.
++            # Register the frame onto the per-channel texture. The loader's
++            # texture-push step (renpy.display.core, "push textures to the GPU")
++            # uploads it in place into the same GL texture during its safe
++            # window, so no texture is created or deleted per frame and the
++            # display always samples a live texture object. Doing the upload
++            # here instead would run it while the scene render is mid traversal
++            # and stomp the framebuffer and GL state it is compositing with.
 +            t = movie_textures.get(channel)
++            properties = {"mipmap": mipmap}
 +
-+            if t is not None and t.load_update(surf):
++            if t is not None and t.get_size() == surf.get_size():
++                t.from_surface(surf, properties)
 +                texture[channel] = t
 +                return t, True
 +
-         tex = renpy.display.draw.load_texture(surf, True, {"mipmap": mipmap})
++        tex = renpy.display.draw.load_texture(surf, True, properties)
 +        movie_textures[channel] = tex
          texture[channel] = tex
          new = True

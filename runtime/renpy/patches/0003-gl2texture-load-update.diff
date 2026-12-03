@@ -1,21 +1,32 @@
 --- a/renpy/gl2/gl2texture.pyx
 +++ b/renpy/gl2/gl2texture.pyx
-@@ -523,6 +523,82 @@
+@@ -250,6 +250,11 @@
+             if not tex.loaded:
+                 tex.load()
+                 return True
++            elif tex.surface is not None:
++                # A movie frame registered onto this texture: upload it over the
++                # texture that is already in place.
++                tex.load_pending_update()
++                return True
+ 
+         return False
+ 
+@@ -523,6 +528,78 @@
          self.loaded = True
          self.surface = None
  
-+    def load_update(GLTexture self, surface):
++    def load_pending_update(GLTexture self):
 +        """
-+        Re-uploads a new frame into an already-loaded texture, in place.
++        Re-uploads the frame update-from registered into this texture, in place.
 +
-+        The movie path calls this once per frame. The regular load path creates
-+        and destroys GL textures per frame, and GL drivers that recycle deleted
-+        texture names late (the Switch's) then sample stale contents from a
-+        recycled name - the video flicker - and accumulate VRAM until the
-+        OOM/data abort. Reusing the texture avoids both.
-+
-+        Only valid when the texture is loaded, not premultiplies-via-queue, and
-+        the surface has the same size; returns False and does nothing otherwise.
++        Runs from the texture-push step (ready_one_texture) - the same safe
++        point load_gltexture runs at, never while the scene render is mid
++        traversal. The regular load path creates and destroys GL textures per
++        frame, and GL drivers that recycle deleted texture names late (the
++        Switch's) then sample stale contents from a recycled name - the video
++        flicker - and accumulate VRAM until the OOM/data abort. Reusing the
++        texture avoids both.
 +        """
 +
 +        cdef SDL_Surface *s
@@ -23,17 +34,14 @@
 +        cdef GLuint pixel_buffer
 +        cdef Program program
 +
-+        if not self.loaded:
-+            return False
++        if not self.loaded or self.surface is None:
++            return
 +
 +        draw = self.loader.draw
 +
-+        if surface.get_size() != (self.width, self.height):
-+            return False
++        s = PySurface_AsSurface(self.surface)
 +
-+        s = PySurface_AsSurface(surface)
-+
-+        # The temporary for the premultiply pass, like load_gltexture.
++        # The temporary for the premultiply pass, as in load_gltexture.
 +        glGenTextures(1, &tex)
 +
 +        draw.change_fbo(draw.fbo)
@@ -78,7 +86,7 @@
 +
 +        glDeleteTextures(1, &tex)
 +
-+        return True
++        self.surface = None
 +
      def load_gltexture_premultiplied(GLTexture self):
          """
