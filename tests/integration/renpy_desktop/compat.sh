@@ -25,7 +25,7 @@ set -euo pipefail
 S=build/test/sdk P=build/test/sdk/lib/py3-linux-aarch64/python O=build/test/compat-out
 rm -rf $O && mkdir -p $O && cp -R tests/integration/renpy_desktop/compat-games/. $O/
 cp runtime/renpy/boot/*.py tests/integration/renpy_desktop/{_rslnx,scenario,horizon_sim}.py $S/
-export SDL_AUDIODRIVER=dummy RENPY_RENDERER=gles2 RSL_SCENARIO=0
+export SDL_AUDIODRIVER=dummy RENPY_RENDERER=gles2 RSL_SCENARIO=0 RSL_DEBUG=1
 run() {  # run <result name> <game> plain|bridge [timeout]
     rm -f $O/$1.txt $O/$1.kbd
     local t=${4:-60}
