@@ -76,6 +76,9 @@ def main(argv=None):
         tmp = tempfile.mkdtemp(prefix="rsl-videos-")
         try:
             print(videos_only(a.source, tmp, show), flush=True)
+        except ERRORS as e:
+            print("error: %s" % e, file=sys.stderr)
+            return 1
         finally:
             rmtree(tmp)
         return 0
