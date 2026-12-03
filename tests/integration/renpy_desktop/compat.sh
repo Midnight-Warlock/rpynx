@@ -79,7 +79,7 @@ menu_plain=$(run menu-plain menufocus plain)
 menu_bridge=$(run menu-bridge menufocus bridge)
 check "plain 8.5.3 main menu starts unfocused, mouse shown (repro)" "$menu_plain" "focused=None mouse=True"
 check "bridge selects the first main menu button, cursor hidden" "$menu_bridge" "focused='"'"'First'"'"' mouse=False"
-check "movie loop: the texture trace and surface accounting run" "$(RSL_DEBUG=1 run movie movie bridge 45)" "movie frames=4"
+check "movie loop: the texture object is reused, not recreated per frame" "$(RSL_DEBUG=1 run movie movie bridge 45)" "switches=0"
 echo "$fails failed"
 exit $fails
 '

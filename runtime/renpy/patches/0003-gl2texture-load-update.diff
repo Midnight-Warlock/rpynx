@@ -1,0 +1,85 @@
+--- a/renpy/gl2/gl2texture.pyx
++++ b/renpy/gl2/gl2texture.pyx
+@@ -523,6 +523,82 @@
+         self.loaded = True
+         self.surface = None
+ 
++    def load_update(GLTexture self, surface):
++        """
++        Re-uploads a new frame into an already-loaded texture, in place.
++
++        The movie path calls this once per frame. The regular load path creates
++        and destroys GL textures per frame, and GL drivers that recycle deleted
++        texture names late (the Switch's) then sample stale contents from a
++        recycled name - the video flicker - and accumulate VRAM until the
++        OOM/data abort. Reusing the texture avoids both.
++
++        Only valid when the texture is loaded, not premultiplies-via-queue, and
++        the surface has the same size; returns False and does nothing otherwise.
++        """
++
++        cdef SDL_Surface *s
++        cdef GLuint tex
++        cdef GLuint pixel_buffer
++        cdef Program program
++
++        if not self.loaded:
++            return False
++
++        draw = self.loader.draw
++
++        if surface.get_size() != (self.width, self.height):
++            return False
++
++        s = PySurface_AsSurface(surface)
++
++        # The temporary for the premultiply pass, like load_gltexture.
++        glGenTextures(1, &tex)
++
++        draw.change_fbo(draw.fbo)
++
++        glActiveTexture(GL_TEXTURE0)
++        glBindTexture(GL_TEXTURE_2D, tex)
++
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
++
++        if not renpy.emscripten and not draw.angle:
++
++            glGenBuffers(1, &pixel_buffer)
++            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pixel_buffer)
++            glBufferData(GL_PIXEL_UNPACK_BUFFER, s.h * s.pitch, s.pixels, GL_STATIC_DRAW)
++            glPixelStorei(GL_UNPACK_ROW_LENGTH, s.pitch // 4)
++            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, self.width, self.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, <void *> 0)
++            glDeleteBuffers(1, &pixel_buffer)
++
++        else:
++            glPixelStorei(GL_UNPACK_ROW_LENGTH, s.pitch // 4)
++            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, self.width, self.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, s.pixels)
++
++        mesh = Mesh2.texture_rectangle(-1.0, -1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0)
++
++        glViewport(0, 0, self.width, self.height)
++
++        glEnable(GL_BLEND)
++        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ZERO, GL_ONE, GL_ZERO)
++
++        program = self.loader.ftl_program
++        program.draw_ftl(tex, mesh)
++
++        # Copy the premultiplied result over the persistent texture, in place.
++        draw.change_fbo(draw.fbo)
++        glBindTexture(GL_TEXTURE_2D, self.number)
++        glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, self.width, self.height)
++
++        self.mipmap_texture(self.number, self.width, self.height, self.properties)
++
++        glDeleteTextures(1, &tex)
++
++        return True
++
+     def load_gltexture_premultiplied(GLTexture self):
+         """
+         Loads this texture. When it's loaded, generation and number are set,
