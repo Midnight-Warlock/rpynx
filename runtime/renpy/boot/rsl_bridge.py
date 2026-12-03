@@ -22,6 +22,7 @@ The other boot modules hold the rest: rsl_focus (which button is selected),
 rsl_keyboard (text fields), rsl_compat (fixes some games need) and rsl_diag
 (save/load lines for hardware tests).
 """
+import os
 import time
 
 import renpy
@@ -59,6 +60,7 @@ NAMED = {
 }
 
 DOWN, UP, REPEAT, EMERGENCY = 0, 1, 2, 3
+DEBUG = bool(os.environ.get("RSL_DEBUG"))   # press/focus diagnostics, off where RSL_* env is not set (the device)
 
 _orig_poll = renpy.pygame.event.poll
 _orig_wait = renpy.pygame.event.wait
@@ -142,9 +144,9 @@ def step():
         elif action in PAD:
             if kind == DOWN:
                 interface.hide_mouse()   # buttons and D-pad: no cursor until the stick moves
-                if action == "confirm":
-                    # ponytail: temporary diagnostic for run 17 (A did not pick a card on the
-                    # console); remove once that is understood.
+                if action == "confirm" and DEBUG:
+                    # The focus under an A press (run 17 found A not picking a card on the
+                    # console). DEBUG-gated: every A press was printing this to python.txt.
                     f = renpy.display.focus.get_focused()
                     print("rsl: A pressed, focused %s %r, screens %s" % (
                         type(f).__name__ if f is not None else None, getattr(f, "action", None),
