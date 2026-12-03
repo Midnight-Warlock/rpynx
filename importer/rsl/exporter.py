@@ -8,8 +8,9 @@ import tempfile
 import unicodedata
 
 from .common import ERRORS, Refused
+from .analysis import load
 from .library import Ftp, games_dir, in_game_folder, is_ftp, library_game, open_library
-from .media import ART, convert_art, reencode
+from .media import ART, FFPROBE, convert_art, find_tool, probe_video, reencode, within_limits
 from .rpa import packable, PACKED, Rpa
 from .tools import rmtree
 
@@ -137,6 +138,60 @@ def export(manifest, gamedir, files, out, replace, extra=None, progress=None, ar
     finally:
         rmtree(stage)
     return dest
+
+
+def videos_only(source, tmp, progress=None):
+    """--videos-only: re-encode an existing export's oversized or over-fps videos in place,
+    without touching the rest of the export. source is the export root (the games/<id>/
+    folder): its game tree is scanned as a source, every conversion is written back into
+    game/ as a loose copy (Ren'Py loads loose files before the archive's), and the export's
+    manifest is updated in place. The archive member stays for the PC game; a copy already
+    in game/ that is within the Switch's limits is kept as is (it shadows the archive).
+    Returns the summary line for the CLI."""
+    with open(os.path.join(source, "manifest.json"), encoding="utf-8") as f:
+        exported = json.load(f)
+    manifest, gamedir, files, extra = load(source, tmp, exported["id"], optimize=True)
+    convert = manifest["performance"]["converted"]
+    if not convert:
+        return "%s: all its videos are already within the Switch's limits" % exported["id"]
+    ffprobe = find_tool(FFPROBE)
+    total, encoded, shadowed, failed, errors = len(convert), [], [], [], {}
+    for done, rel in enumerate(sorted(convert)):
+        progress(done, total, rel, "re-encoding %d/%d" % (done + 1, total))
+        target = os.path.join(gamedir, *rel.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)   # loose copies may live in new directories
+        if ffprobe and os.path.exists(target) and within_limits(probe_video(ffprobe, target)):
+            shadowed.append(rel)   # an in-game copy already plays instead of the archive
+            continue
+        codec, dims = convert[rel] if isinstance(convert[rel], tuple) else (convert[rel], None)
+        error = reencode(extra.get(rel) or target, target, codec, dims)
+        if error is None:
+            encoded.append(rel)
+        else:
+            failed.append(rel)
+            errors[rel] = error
+    progress(total, total, "", "")
+    if encoded:
+        exported["performance"]["converted"] = {rel: convert[rel] for rel in encoded}
+        exported["warnings"] = exported.get("warnings", []) + [
+            "in place (--videos-only): %d of %d oversized or over-fps videos re-encoded to the "
+            "1280x720 screen as loose overrides inside game/" % (len(encoded), total)]
+    if shadowed:
+        fixed = "in place (--videos-only): an earlier pass already left within-limits copies in game/"
+        if not any(w.startswith("in place (--videos-only): an earlier pass")
+                   for w in exported.get("warnings", [])):
+            exported["warnings"] = exported.get("warnings", []) + [fixed]
+    if failed:
+        exported["performance"]["issues"] = exported.get("performance", {}).get("issues", []) + [
+            "%s: in-place re-encoding failed (%s)" % (rel, errors[rel]) for rel in failed]
+    with open(os.path.join(source, "manifest.json"), "w", encoding="utf-8") as f:
+        f.write(manifest_json(exported))
+    parts = ["re-encoded %d" % len(encoded) if encoded else "nothing re-encoded"]
+    if shadowed:
+        parts.append("kept %d in-game copies" % len(shadowed))
+    if failed:
+        parts.append("%d FAILED (%s)" % (len(failed), errors[failed[0]]))
+    return "%s: %s (of %d)" % (exported["id"], ", ".join(parts), total)
 
 
 def ftp_export(manifest, gamedir, files, out, replace, extra, progress, art):

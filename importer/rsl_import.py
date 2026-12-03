@@ -22,7 +22,7 @@ import argparse
 import sys
 import tempfile
 
-from rsl import DECOMPILERS, ERRORS, export, ID_MAX, load, make_art, make_id, report, rmtree, TOOL_DIRS
+from rsl import DECOMPILERS, ERRORS, export, ID_MAX, load, make_art, make_id, report, rmtree, TOOL_DIRS, videos_only
 
 
 def main(argv=None):
@@ -34,6 +34,10 @@ def main(argv=None):
     ap.add_argument("--replace", action="store_true", help="update an existing export (saves are kept)")
     ap.add_argument("--optimize", action="store_true",
                     help="re-encode videos above 30 fps at 30 fps (same size, needs FFmpeg)")
+    ap.add_argument("--videos-only", action="store_true",
+                    help="re-encode the oversized or over-fps videos of an existing export in place "
+                         "(loose overrides inside its game/); SOURCE is that export root "
+                         "(the games/<id>/ folder); nothing else is touched; needs FFmpeg")
     ap.add_argument("--recompile", action="store_true",
                     help="Python 2 game with .rpy sources: export without .rpyc for Ren'Py 8 to recompile")
     ap.add_argument("--decompile", action="store_true",
@@ -52,6 +56,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.id is not None and make_id(a.id) != a.id:
         ap.error("--id must be lowercase a-z, 0-9 and '-', at most %d chars (try %r)" % (ID_MAX, make_id(a.id)))
+    if a.videos_only and (a.out or a.replace or a.optimize or a.id or a.recompile or a.decompile or a.cover):
+        ap.error("--videos-only re-encodes an export in place; only SOURCE (the export root) is used")
     for stream in (sys.stdout, sys.stderr):   # a Windows code page cannot encode every title
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
@@ -65,6 +71,14 @@ def main(argv=None):
     def show(done, total, rel, note):
         if note:
             print("  %s: %s" % (note, rel), flush=True)
+
+    if a.videos_only:
+        tmp = tempfile.mkdtemp(prefix="rsl-videos-")
+        try:
+            print(videos_only(a.source, tmp, show), flush=True)
+        finally:
+            rmtree(tmp)
+        return 0
 
     tmp = tempfile.mkdtemp(prefix="rsl-import-")
     try:

@@ -19,6 +19,9 @@ DOCKED_SCREEN = (1920, 1080)
 MAX_VIDEO_FPS = 30
 MAX_TEXTURE = 4096                 # GL_MAX_TEXTURE_SIZE on the Switch (Ren'Py log, run 13)
 HEAVY_CODECS = ("hevc", "av1")     # the most expensive to decode in software
+# within ~5% of the handheld area the extra decode cost is noise: only genuinely larger
+# videos are worth a re-encode (1296x720, 1% over, stays).
+SCREEN_AREA_LIMIT = int(SWITCH_SCREEN[0] * SWITCH_SCREEN[1] * 1.05)
 
 # --optimize re-encodes in the same codec family (the game names the file), at
 # constant quality so it stays sharp. VP9 tiles let the Switch decode on several cores.
@@ -84,6 +87,15 @@ def _image_size(f):
         f.seek(length - 2, 1)
 
 
+def within_limits(v):
+    """A probed video the Switch decodes comfortably: not beyond the ~5% screen-area
+    grace and at most MAX_VIDEO_FPS. Ignores codec and alpha: those decide whether a
+    video CAN be re-encoded, not whether a copy is already cheap enough."""
+    if not v:
+        return False
+    return v["width"] * v["height"] <= SCREEN_AREA_LIMIT and v["fps"] <= MAX_VIDEO_FPS + 0.5
+
+
 def performance(gamedir, files, warnings, optimize, workdir=None):
     """What would load the Switch. Returns (remaining issues, {video: codec} to re-encode,
     {archived video: extracted copy} to export loose, asset coverage, the videos that
@@ -125,9 +137,9 @@ def performance(gamedir, files, warnings, optimize, workdir=None):
         v = probe_video(ffprobe, path)
         if not v:
             continue
-        # within ~5% of the handheld area the extra decode cost is noise: only
-        # genuinely larger videos are worth a re-encode (1296x720, 1% over, stays).
-        overbig = v["width"] * v["height"] > int(SWITCH_SCREEN[0] * SWITCH_SCREEN[1] * 1.05)
+        # the ~5% screen-area grace is SCREEN_AREA_LIMIT: only genuinely larger
+        # videos are worth a re-encode (1296x720, 1% over, stays).
+        overbig = v["width"] * v["height"] > SCREEN_AREA_LIMIT
         can_fix = (v["fps"] > MAX_VIDEO_FPS + 0.5 or overbig) and v["codec"] in ENCODERS and not v["alpha"]
         fixable = optimize and can_fix
         # Label what the export will hold: a re-encoded video is MAX_VIDEO_FPS.

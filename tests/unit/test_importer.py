@@ -563,6 +563,39 @@ class ImporterTest(unittest.TestCase):
         self.assertEqual(imp.sha256(os.path.join(game, "media.rpa")), imp.sha256(rpa), "archive unchanged")
         self.assertIn("1 of them come from archives", stdout)
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg not installed")
+    def test_videos_only_in_place(self):
+        src = make_game(self.path("FakeQuest"))
+        clip = self.path("big.webm")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", "1",
+                        "-c:v", "libvpx", "-deadline", "realtime", clip], check=True)
+        with open(clip, "rb") as f:
+            rpa = os.path.join(src, "game", "media.rpa")
+            make_rpa(rpa, {"video/big.webm": f.read()})
+        out = self.path("sd")
+        self.assertEqual(self.run_cli(src, "--out", out)[0], 0)
+        root = os.path.join(out, "switch", "renpy-loader", "games", "fake-quest")
+        with self.assertRaises(SystemExit):
+            self.run_cli(root, "--videos-only", "--out", out)   # flags are refused
+        code, stdout, err = self.run_cli(root, "--videos-only")
+        self.assertEqual(code, 0, err)
+        game = os.path.join(root, "game")
+        v = imp.probe_video(shutil.which("ffprobe"), os.path.join(game, "video", "big.webm"))
+        self.assertEqual((v["width"], v["height"]), (1280, 720))
+        self.assertEqual(imp.sha256(os.path.join(game, "media.rpa")), imp.sha256(rpa), "archive unchanged")
+        with open(os.path.join(root, "manifest.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(m["performance"]["converted"], {"video/big.webm": ["vp8", [1920, 1080]]})
+        self.assertTrue(any("in place" in w for w in m["warnings"]))
+        self.assertIn("re-encoded 1 (of 1)", stdout)
+        # a second pass finds the in-game copy (archive_media skips loose-covered members)
+        code, stdout, err = self.run_cli(root, "--videos-only")
+        self.assertEqual(code, 0, err)
+        self.assertIn("already within the Switch's limits", stdout)
+        with open(os.path.join(root, "manifest.json"), encoding="utf-8") as f:
+            self.assertEqual(len([w for w in json.load(f)["warnings"]
+                                  if w.startswith("in place")]), 1, "no duplicate notes")
+
     @unittest.skipUnless(HAVE_FFMPEG, "FFmpeg not installed")
     def test_cover(self):
         src = make_game(self.path("FakeQuest"))
