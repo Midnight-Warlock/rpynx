@@ -1,18 +1,36 @@
 --- a/renpy/gl2/gl2texture.pyx
 +++ b/renpy/gl2/gl2texture.pyx
-@@ -250,6 +250,11 @@
-             if not tex.loaded:
+@@ -58,6 +58,8 @@
+ 
+ ################################################################################
+ 
++_no_surface_warned = False
++
+ cdef class TextureLoader:
+ 
+     def __init__(TextureLoader self, GL2Draw draw):
+@@ -251,6 +253,20 @@
                  tex.load()
                  return True
-+            elif tex.surface is not None:
-+                # A movie frame registered onto this texture: upload it over the
-+                # texture that is already in place.
-+                tex.load_pending_update()
-+                return True
  
++            try:
++                if tex.surface is not None:
++                    # A movie frame registered onto this texture: upload it over
++                    # the texture that is already in place.
++                    tex.load_pending_update()
++                    return True
++            except AttributeError:
++                # A texture flavour without a .surface attribute: report it once
++                # and leave it be, the regular path handles it.
++                global _no_surface_warned
++                if not _no_surface_warned:
++                    _no_surface_warned = True
++                    print("rsl: queue holds a texture without .surface: %r" % type(tex).__name__, flush=True)
++
          return False
  
-@@ -523,6 +528,78 @@
+ cdef class GLTexture(GL2Model):
+@@ -523,6 +539,78 @@
          self.loaded = True
          self.surface = None
  
