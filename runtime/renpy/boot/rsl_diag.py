@@ -67,7 +67,11 @@ def movie_trace():
         now = time.monotonic()
         if now - s["t0"] >= 30.0:
             s["t0"] = now
-            print("rsl: movie %d frames, %d texture switches in 30 s" % (s["calls"], s["switches"]), flush=True)
+            try:
+                updates = renpy.gl2.gl2texture._pending_updates
+            except AttributeError:
+                updates = -1
+            print("rsl: movie %d frames, %d texture switches, %d updates in 30 s" % (s["calls"], s["switches"], updates), flush=True)
             print("rsl: surfaces live=%s total=%s leakwarns=%s" % (
                 getattr(surfmod, "live_count", "?"), getattr(surfmod, "total_size", "?"),
                 getattr(surfmod, "leak_warns", "?")), flush=True)

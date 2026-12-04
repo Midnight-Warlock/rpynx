@@ -1,15 +1,16 @@
 --- a/renpy/gl2/gl2texture.pyx
 +++ b/renpy/gl2/gl2texture.pyx
-@@ -58,6 +58,8 @@
+@@ -58,6 +58,9 @@
  
  ################################################################################
  
 +_no_surface_warned = False
++_pending_updates = 0
 +
  cdef class TextureLoader:
  
      def __init__(TextureLoader self, GL2Draw draw):
-@@ -251,6 +253,20 @@
+@@ -251,6 +254,20 @@
                  tex.load()
                  return True
  
@@ -30,7 +31,7 @@
          return False
  
  cdef class GLTexture(GL2Model):
-@@ -523,6 +539,78 @@
+@@ -523,6 +540,83 @@
          self.loaded = True
          self.surface = None
  
@@ -105,6 +106,11 @@
 +        glDeleteTextures(1, &tex)
 +
 +        self.surface = None
++
++        global _pending_updates
++        _pending_updates += 1
++        if _pending_updates <= 3:
++            print("rsl: pending update #%d %dx%d" % (_pending_updates, self.width, self.height), flush=True)
 +
      def load_gltexture_premultiplied(GLTexture self):
          """
