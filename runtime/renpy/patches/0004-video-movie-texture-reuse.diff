@@ -1,6 +1,6 @@
 --- a/renpy/display/video.py
 +++ b/renpy/display/video.py
-@@ -153,8 +153,19 @@
+@@ -153,8 +153,25 @@
      return fullscreen
  
  
@@ -11,6 +11,12 @@
 +# stale sampling - the video flicker - and growing VRAM - the OOM.
 +movie_textures = { }
 +
++# Per-branch census for the movie texture path, surfaced through rsl_diag's
++# 30 s line: reg = the frame registered onto the persistent channel texture,
++# create = a fresh load_texture, stall = a reusable texture with a size
++# mismatch, none = no new decoded frame this call.
++_movie_census = { "reg": 0, "create": 0, "stall": 0, "none": 0 }
++
  def get_movie_texture(channel, mask_channel=None, side_mask=False, mipmap=None):
 +    global movie_textures
 +
@@ -20,7 +26,7 @@
          return None, False
  
      if mipmap is None:
-@@ -193,7 +204,25 @@
+@@ -193,10 +210,42 @@
  
      if surf is not None:
          renpy.display.render.mutated_surface(surf)
@@ -37,13 +43,30 @@
 +            t = movie_textures.get(channel)
 +            properties = {"mipmap": mipmap}
 +
-+            if t is not None and t.get_size() == surf.get_size():
-+                t.from_surface(surf, properties)
-+                texture[channel] = t
-+                return t, True
++            if t is not None:
++                if t.get_size() == surf.get_size():
++                    _movie_census["reg"] += 1
++                    t.from_surface(surf, properties)
++                    texture[channel] = t
++                    if _movie_census["reg"] <= 3:
++                        print("rsl: gmt-reg #%d t=%r tsize=%r ssize=%r ch=%r" % (_movie_census["reg"], t, t.get_size(), surf.get_size(), channel), flush=True)
++                    return t, True
++
++                _movie_census["stall"] += 1
++                if _movie_census["stall"] <= 3:
++                    print("rsl: gmt-stall #%d tsize=%r ssize=%r ch=%r playing=%r" % (_movie_census["stall"], t.get_size(), surf.get_size(), channel, renpy.audio.music.get_playing(channel)), flush=True)
 +
 +        tex = renpy.display.draw.load_texture(surf, True, properties)
++        _movie_census["create"] += 1
++        if _movie_census["create"] <= 3 or _movie_census["create"] % 600 == 0:
++            print("rsl: gmt-create #%d t=%r ssize=%r ch=%r mask=%r side=%r mipmap=%r" % (_movie_census["create"], tex, surf.get_size(), channel, mask_channel, side_mask, mipmap), flush=True)
 +        movie_textures[channel] = tex
          texture[channel] = tex
          new = True
      else:
++        _movie_census["none"] += 1
++        if _movie_census["none"] <= 3:
++            print("rsl: gmt-none #%d ch=%r playing=%r" % (_movie_census["none"], channel, renpy.audio.music.get_playing(channel)), flush=True)
+         tex = texture.get(channel, None)
+         new = False
+ 

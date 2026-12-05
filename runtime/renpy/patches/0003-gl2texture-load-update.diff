@@ -1,28 +1,52 @@
 --- a/renpy/gl2/gl2texture.pyx
 +++ b/renpy/gl2/gl2texture.pyx
-@@ -58,6 +58,9 @@
+@@ -58,6 +58,20 @@
  
  ################################################################################
  
++# _pending_updates etc. are one-per-boot censuses surfaced through rsl_diag's
++# 30 s movie-trace line: REGS/LOADS/pendings/pops name WHICH branch of the
++# register-pop-upload chain runs, so a hardware boot can tell "the register
++# never fires" from "the push step never pops a pending texture".
 +_no_surface_warned = False
 +_pending_updates = 0
++_regs = 0
++_pops = 0
++_loads = 0
++_nopends = 0
++_flavours = 0
++_last_queue_len = -1
++_pendings = 0
 +
  cdef class TextureLoader:
  
      def __init__(TextureLoader self, GL2Draw draw):
-@@ -251,6 +254,20 @@
+@@ -247,10 +261,33 @@
+             except KeyError:
+                 return False
+ 
++            global _pops, _loads, _nopends, _flavours, _pendings
++            _pops += 1
++
+             if not tex.loaded:
++                _loads += 1
++                if _loads <= 3:
++                    print("rsl: pop-load #%d %r (q=%s)" % (_loads, tex, len(self.texture_load_queue)), flush=True)
                  tex.load()
                  return True
  
 +            try:
 +                if tex.surface is not None:
-+                    # A movie frame registered onto this texture: upload it over
-+                    # the texture that is already in place.
++                    _pendings += 1
 +                    tex.load_pending_update()
 +                    return True
++                _nopends += 1
++                if _nopends <= 3:
++                    print("rsl: pop-nopend #%d %r (q=%s)" % (_nopends, tex, len(self.texture_load_queue)), flush=True)
 +            except AttributeError:
 +                # A texture flavour without a .surface attribute: report it once
 +                # and leave it be, the regular path handles it.
++                _flavours += 1
 +                global _no_surface_warned
 +                if not _no_surface_warned:
 +                    _no_surface_warned = True
@@ -31,7 +55,23 @@
          return False
  
  cdef class GLTexture(GL2Model):
-@@ -523,6 +540,83 @@
+@@ -349,6 +386,15 @@
+ 
+         self.loader.texture_load_queue.add(self)
+ 
++        global _regs, _last_queue_len
++        _regs += 1
++        try:
++            _last_queue_len = len(self.loader.texture_load_queue)
++        except TypeError:
++            _last_queue_len = -1
++        if _regs <= 3:
++            print("rsl: reg-add #%d %r" % (_regs, self), flush=True)
++
+     def from_render(GLTexture self, what, properties, oversample=1.0):
+         """
+         This renders `what` to this texture.
+@@ -523,6 +569,83 @@
          self.loaded = True
          self.surface = None
  

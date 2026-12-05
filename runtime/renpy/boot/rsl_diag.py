@@ -75,6 +75,24 @@ def movie_trace():
             print("rsl: surfaces live=%s total=%s leakwarns=%s" % (
                 getattr(surfmod, "live_count", "?"), getattr(surfmod, "total_size", "?"),
                 getattr(surfmod, "leak_warns", "?")), flush=True)
+            ex = renpy.gl2.gl2texture
+
+            def _g(name):
+                try:
+                    return getattr(ex, name)
+                except AttributeError:
+                    return -1
+
+            census = getattr(renpy.display.video, "_movie_census", None)
+            census = census if census else { }
+            try:
+                mt = len(renpy.display.video.movie_textures)
+            except Exception:
+                mt = -1
+            print("rsl: census b=reg%s/cfg%s/stall%s/none%s pops=L%s/P%s/N%s/F%s/T%d regs%s qlen=%s mt=%s" % (
+                census.get("reg", "?"), census.get("create", "?"), census.get("stall", "?"), census.get("none", "?"),
+                _g("_loads"), _g("_pendings"), _g("_nopends"), _g("_flavours"), _g("_pops"),
+                _g("_regs"), _g("_last_queue_len"), mt), flush=True)
         if s["calls"] % 90 == 0:
             print("rsl: movie frame %d tex %s new %s" % (s["calls"], tid, int(bool(rv[1]))), flush=True)
         return rv
