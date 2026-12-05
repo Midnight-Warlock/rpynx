@@ -21,11 +21,35 @@
  cdef class TextureLoader:
  
      def __init__(TextureLoader self, GL2Draw draw):
-@@ -247,10 +261,33 @@
+@@ -240,17 +254,52 @@
+         Called by GL2Draw to implement ready_one_texture.
+         """
+ 
++        cdef GLTexture tex
++
+         while True:
+ 
+             try:
+-                tex = self.texture_load_queue.pop()
++                obj = self.texture_load_queue.pop()
              except KeyError:
                  return False
  
-+            global _pops, _loads, _nopends, _flavours, _pendings
++            try:
++                tex = <GLTexture?> obj
++            except TypeError:
++                # A non-GLTexture queue member: report it once and leave it be.
++                # (The texture_load_queue's only producer is GLTexture.from_surface,
++                # so this should never fire - but never let the push step raise
++                # into the running script.)
++                global _no_surface_warned
++                _flavours += 1
++                if not _no_surface_warned:
++                    _no_surface_warned = True
++                    print("rsl: queue holds a non-GLTexture: %r" % (type(obj).__name__,), flush=True)
++                continue
++
++            global _pops, _loads, _nopends, _flavours, _pendings, _no_surface_warned
 +            _pops += 1
 +
              if not tex.loaded:
@@ -35,27 +59,23 @@
                  tex.load()
                  return True
  
-+            try:
-+                if tex.surface is not None:
-+                    _pendings += 1
-+                    tex.load_pending_update()
-+                    return True
-+                _nopends += 1
-+                if _nopends <= 3:
-+                    print("rsl: pop-nopend #%d %r (q=%s)" % (_nopends, tex, len(self.texture_load_queue)), flush=True)
-+            except AttributeError:
-+                # A texture flavour without a .surface attribute: report it once
-+                # and leave it be, the regular path handles it.
-+                _flavours += 1
-+                global _no_surface_warned
-+                if not _no_surface_warned:
-+                    _no_surface_warned = True
-+                    print("rsl: queue holds a texture without .surface: %r" % type(tex).__name__, flush=True)
++            # tex.surface is a STATIC C access here: surface is a non-public
++            # cdef field, invisible to Python lookups - the v2 python-level
++            # `tex.surface` raised AttributeError for EVERY GLTexture, which
++            # silently skipped every pending upload (the still-image fault).
++            # Typed access connects the register-pop-upload chain.
++            if tex.surface is not None:
++                _pendings += 1
++                tex.load_pending_update()
++                return True
++            _nopends += 1
++            if _nopends <= 3:
++                print("rsl: pop-nopend #%d %r (q=%s)" % (_nopends, tex, len(self.texture_load_queue)), flush=True)
 +
          return False
  
  cdef class GLTexture(GL2Model):
-@@ -349,6 +386,15 @@
+@@ -349,6 +398,15 @@
  
          self.loader.texture_load_queue.add(self)
  
@@ -71,7 +91,7 @@
      def from_render(GLTexture self, what, properties, oversample=1.0):
          """
          This renders `what` to this texture.
-@@ -523,6 +569,83 @@
+@@ -523,6 +581,83 @@
          self.loaded = True
          self.surface = None
  
