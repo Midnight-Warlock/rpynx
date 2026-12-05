@@ -1,6 +1,6 @@
 --- a/renpy/gl2/gl2texture.pyx
 +++ b/renpy/gl2/gl2texture.pyx
-@@ -58,6 +58,20 @@
+@@ -58,6 +58,28 @@
  
  ################################################################################
  
@@ -18,14 +18,23 @@
 +_last_queue_len = -1
 +_pendings = 0
 +
++# ready_one_texture's pop budget: how many textures one call may upload before
++# handing the frame back. The render loop calls this once per frame; upstream
++# processed exactly one, which throttled movie uploads to the frame rate
++# (a ~16-24 fps decode displaying ~10 fps on device). Draining up to the budget
++# per frame lets the register-pop-upload chain keep up with the decoder; scene
++# image loads also warm in up to 4x faster for free.
++_ready_budget = 4
++
  cdef class TextureLoader:
  
      def __init__(TextureLoader self, GL2Draw draw):
-@@ -240,17 +254,52 @@
+@@ -240,16 +262,57 @@
          Called by GL2Draw to implement ready_one_texture.
          """
  
 +        cdef GLTexture tex
++        cdef int processed = 0
 +
          while True:
  
@@ -40,7 +49,7 @@
 +            except TypeError:
 +                # A non-GLTexture queue member: report it once and leave it be.
 +                # (The texture_load_queue's only producer is GLTexture.from_surface,
-+                # so this should never fire - but never let the push step raise
++                # so this should never fire - but never let the texture-push step raise
 +                # into the running script.)
 +                global _no_surface_warned
 +                _flavours += 1
@@ -57,25 +66,30 @@
 +                if _loads <= 3:
 +                    print("rsl: pop-load #%d %r (q=%s)" % (_loads, tex, len(self.texture_load_queue)), flush=True)
                  tex.load()
-                 return True
- 
+-                return True
++                processed += 1
++
 +            # tex.surface is a STATIC C access here: surface is a non-public
 +            # cdef field, invisible to Python lookups - the v2 python-level
 +            # `tex.surface` raised AttributeError for EVERY GLTexture, which
 +            # silently skipped every pending upload (the still-image fault).
 +            # Typed access connects the register-pop-upload chain.
-+            if tex.surface is not None:
++            elif tex.surface is not None:
 +                _pendings += 1
 +                tex.load_pending_update()
-+                return True
-+            _nopends += 1
-+            if _nopends <= 3:
-+                print("rsl: pop-nopend #%d %r (q=%s)" % (_nopends, tex, len(self.texture_load_queue)), flush=True)
++                processed += 1
++            else:
++                _nopends += 1
++                if _nopends <= 3:
++                    print("rsl: pop-nopend #%d %r (q=%s)" % (_nopends, tex, len(self.texture_load_queue)), flush=True)
 +
++            if processed < _ready_budget:
++                continue
++            return True
+ 
          return False
  
- cdef class GLTexture(GL2Model):
-@@ -349,6 +398,15 @@
+@@ -349,6 +412,15 @@
  
          self.loader.texture_load_queue.add(self)
  
@@ -91,7 +105,7 @@
      def from_render(GLTexture self, what, properties, oversample=1.0):
          """
          This renders `what` to this texture.
-@@ -523,6 +581,83 @@
+@@ -523,6 +595,83 @@
          self.loaded = True
          self.surface = None
  

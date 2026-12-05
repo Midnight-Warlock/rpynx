@@ -1,6 +1,7 @@
 """Diagnostics for hardware tests, for rsl_bridge: saves and loads go to python.txt
 with the script line, so a test can check from the log that a load returns to the
 line that was saved (runs 25-26)."""
+import os
 import time
 
 import renpy
@@ -100,8 +101,27 @@ def movie_trace():
     traced._rsl = True
     video.get_movie_texture = traced
 
+def _diag_enabled():
+    """
+    Diagnostics are OFF by default on the device: every print here is a
+    python.txt write, and the movie trace alone emits ~12 lines/min during
+    playback. Fault hunts re-enable them without a rebuild by dropping an
+    empty rsl_debug.flag file into the game folder (the runtime can read
+    its own gamedir - it cannot open arbitrary SD paths), or by setting
+    RSL_DEBUG in the host environment.
+    """
+    try:
+        if os.path.exists(os.path.join(renpy.config.gamedir, "rsl_debug.flag")):
+            return True
+    except Exception:
+        pass
+    return bool(os.environ.get("RSL_DEBUG"))
+
 def install():
     """Runs from rsl_bridge's display setup, once the game's config exists."""
+    if not _diag_enabled():
+        return
+
     movie_trace()
     loadsave = renpy.loadsave
     if not getattr(loadsave.save, "_rsl", False):
