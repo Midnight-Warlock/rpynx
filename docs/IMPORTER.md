@@ -56,6 +56,7 @@ python3 importer/rsl_import.py SOURCE --out ftp://192.168.1.20:5000   # report +
 | `--verify` | Check an existing export - manifest, boot entry, optimized-to-loose videos, cover - and exit 1 naming the problems. SOURCE is the export root (or `--out` with `--id`). |
 | `--remove ID` | Remove that game from the target (needs `--out`); a dry run unless `--yes`. `--saves` deletes its `saves/<id>/` too. |
 | `--debug on\|off` | Write or remove the game-folder `rsl_debug.flag` that turns the loader runtime's diagnostics on (needs `--out` and `--id`). |
+| `--align ENGINE_DIR` | Replace a PC game's `lib/` and `renpy/` with the renpy distribution in ENGINE_DIR, backing the old engine up first (see "Aligning a PC copy's engine"). SOURCE is the PC game install; `--out` is not involved. |
 | `--optimize` | Re-encode videos above 30 fps at 30 fps, at the same size and constant quality. Needs FFmpeg. See "Switch performance". |
 | `--cover IMAGE` | The game's cover in the loader, from any picture FFmpeg reads (a 2:3 poster suits it best). Default: the middle of the game's menu art. See "Cover". |
 | `--recompile` | Ren'Py 7 / Python 2 games only. Exports without `.rpyc`, so Ren'Py 8.5.3 compiles the `.rpy` sources with Python 3 (see below). |
@@ -372,6 +373,47 @@ with the same id, use `--id` for the second one.
 
 The importer never writes `verified`. Only a hardware test can do that (`docs/HARDWARE_TESTS.md`).
 It does not export `unsupported` games, because no runtime could start them.
+
+## Aligning a PC copy's engine
+
+Ren'Py saves flow one way: a newer engine unpickles older saves, an older engine cannot
+load newer save classes (it fails inside the pickle with a missing module, like an
+8.3.7 copy choking on the `renpy.astsupport` classes a 8.5 save carries). A foreign
+save still shows up in the load screen either way - slot scanning only reads
+filenames, so the list is never evidence of a working load. `save_direction()` in
+`rsl/library.py` puts the verdict in words: engines equal means saves travel both
+ways, a PC engine older than the Switch runtime's means PC-to-Switch only, a newer
+one means Switch-to-PC only.
+
+The fix for full portability is to bring the PC copy UP to the Switch runtime's renpy
+(the Switch side is pinned by the runtime NRO; saves are never translated and never
+downgraded - `align_pc_engine` refuses a downgrade and a same-version re-align).
+
+1. Get a renpy distribution of the runtime's version: the official SDK at
+   `https://www.renpy.org/dl/<ver>/renpy-<ver>-sdk.tar.bz2`, sha256-verified against
+   that release's `checksums.txt` (the `.sums` file beside it is a binary signature
+   artifact, not a checksum list), or any PC game that already ships the version and
+   whose engine you trust.
+2. Lay it out as an engine dir: `<engine>/renpy/` plus the windows arch lib,
+   `<engine>/lib/py3-windows-x86_64/`, and the matching python dir
+   (`lib/python3.12` for 8.5.3). The arch dir name is stable across the 8.x line; the
+   python micro moves per release, and each game's tree carries its own.
+3. Run `python rsl_import.py "<PC game dir>" --align "<engine dir>"`. The old
+   `lib/` and `renpy/` are copied into `<game>/rsl-engine-backup-<stamp>/` with a
+   RESTORE.txt, then replaced. `game/` - archives and the saves folder inside it -
+   the cover and every user file stay untouched.
+4. Verify the game starts, loads a Switch save, and plays forward. After alignment
+   the PC copy writes saves in the runtime's format, which the Switch reads: real
+   two-way travel. To revert, delete the game's `lib/` and `renpy/` and move the
+   backed-up pair back where they were.
+
+The game's launcher stub (`<Game>.exe`) is left alone on purpose: it finds
+`lib/py3-windows-x86_64/renpy.exe` by directory name, which the swap preserves.
+Only if a game refuses to launch, copy the distribution's launcher over the stub.
+Where a PC copy keeps its saves depends on the game - under `game/saves/` in the
+install or under `%APPDATA%/renpy/<save directory>/` - locate the real folder before
+copying anything across. The Switch side's games keep their saves on the card, in
+`switch/renpy-loader/saves/<id>/` (mirrored to `games/<id>/game/saves/`).
 
 ## Manifest (`manifest.json`, version 1)
 
