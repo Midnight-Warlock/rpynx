@@ -8,9 +8,9 @@ import tempfile
 import time
 import unicodedata
 
-from .common import ERRORS, Refused
+from .common import ERRORS, Refused, examples
 from .analysis import load
-from .library import Ftp, games_dir, in_game_folder, is_ftp, library_game, open_library
+from .library import Ftp, fs_name, games_dir, in_game_folder, is_ftp, library_game, open_library
 from .media import ART, FFPROBE, convert_art, find_tool, probe_video, reencode, within_limits
 from .rpa import packable, PACKED, Rpa
 from .tools import rmtree
@@ -47,7 +47,8 @@ def copy_files(manifest, gamedir, files, extra, progress, put, workdir):
                 progress(done, len(todo), rel, "re-encoding %d/%d" % (recode.index(rel) + 1, len(recode)))
                 target = os.path.join(workdir, "reencoded" + os.path.splitext(rel)[1])
                 codec, dims = convert[rel] if isinstance(convert[rel], tuple) else (convert[rel], None)
-                error = reencode(source, target, codec, dims)
+                probed = probe_video(find_tool(FFPROBE), source)   # its own rate, if ffprobe is here
+                error = reencode(source, target, codec, dims, probed["fps"] if probed else None)
                 if error:
                     del convert[rel]
                     manifest["performance"]["issues"].append("%s: re-encoding failed (%s); copied unchanged" % (rel, error))
@@ -178,6 +179,42 @@ def export(manifest, gamedir, files, out, replace, extra=None, progress=None, ar
                       "(saves are kept)" % dest)
     if replace and backup and os.path.isdir(dest):
         backup_export(dest, manifest["id"], "pre-replace", progress)
+    # -- pre-flight the card: room for the export (and, with the backup on, for that
+    # second copy too - it lands before the swap and is about the same size), and on
+    # FAT32 every file under its 4-GiB bar. Cheaper to refuse now than to die halfway
+    # through a 2-GB copy.
+    extra = extra or {}
+    todo = list(dict.fromkeys([r for r, _ in files] + sorted(extra)))
+    export_size = 0
+    for rel in todo:
+        source = extra.get(rel) or os.path.join(gamedir, *rel.split("/"))
+        if os.path.isfile(source):
+            export_size += os.path.getsize(source)
+    if replace and backup and os.path.isdir(dest):
+        for base, dirs, names in os.walk(dest):
+            if base == os.path.join(dest, "game"):
+                dirs[:] = [d for d in dirs if d != "saves"]   # what the backup copies
+            export_size += sum(os.path.getsize(os.path.join(base, f)) for f in names)
+    probe = dest if os.path.isdir(dest) else out
+    while probe and not os.path.isdir(probe):
+        probe = os.path.dirname(probe)   # the card's folder may not exist yet; its drive does
+    free = shutil.disk_usage(probe or os.path.abspath(out)).free
+    if free < export_size:
+        raise Refused("the card needs %s for this export%s and only %s is free; free some "
+                      "space and rerun" % (human_bytes(export_size),
+                                           " (export + backup)" if replace and backup else "",
+                                           human_bytes(free)))
+    fat = fs_name(out)
+    if fat == "FAT32":
+        fat32_cap = (4 << 30) - 1
+        big = [("%s (%s)" % (rel, human_bytes(os.path.getsize(source))))
+               for rel, source in ((rel, extra.get(rel) or os.path.join(gamedir, *rel.split("/")))
+                                   for rel in todo)
+               if os.path.isfile(source) and os.path.getsize(source) > fat32_cap]
+        if big:
+            raise Refused("%s is FAT32: files cannot exceed 4 GiB-1 there, and %s is over; "
+                          "pack or split such files by hand first"
+                          % (os.path.abspath(out)[:3] or out, examples(big, 2)))
     try:
         with open(os.path.join(dest, "manifest.json"), encoding="utf-8") as f:
             keep_chosen(manifest, art, json.load(f))   # the kept files stay where they are
@@ -241,7 +278,9 @@ def videos_only(source, tmp, progress=None, backup=False):
             shadowed.append(rel)   # an in-game copy already plays instead of the archive
             continue
         codec, dims = convert[rel] if isinstance(convert[rel], tuple) else (convert[rel], None)
-        error = reencode(extra.get(rel) or target, target, codec, dims)
+        encode_from = extra.get(rel) or target
+        probed = probe_video(ffprobe, encode_from)
+        error = reencode(encode_from, target, codec, dims, probed["fps"] if probed else None)
         if error is None:
             encoded.append(rel)
         else:

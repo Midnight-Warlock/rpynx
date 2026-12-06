@@ -13,7 +13,7 @@ from .analysis import game_files, script_hashes, title_and_id
 from .archives import unpack
 from .common import examples, is_junk, Refused
 from .recompile import recompiled
-from .tools import rmtree
+from .tools import rmtree, WINDOWS
 
 
 LIBRARY = "switch/renpy-loader"   # games/, saves/ and logs/ under the SD card root
@@ -34,6 +34,50 @@ def games_dir(out):
     if re.fullmatch(r"[A-Za-z]:", out):
         out += os.sep
     return os.path.join(out, *LIBRARY.split("/"), "games")
+
+
+def fs_name(path):
+    """The file system a local path lives on, named as Windows names it ("FAT32",
+    "exFAT", "NTFS", ...), or None elsewhere. The importer's only file-system
+    dependence is FAT32's 4-GiB-per-file cap, checked in export()."""
+    if not WINDOWS:
+        return None
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(256)
+        if ctypes.windll.kernel32.GetVolumeInformationW(os.path.abspath(path)[:3], None, 0,
+                                                        None, None, None, buf, 256):
+            return buf.value
+    except (OSError, AttributeError, ValueError):
+        pass
+    return None
+
+
+def verify_export(export_dir):
+    """A practical check of an export on disk, the ones a hand update can actually break:
+    the manifest parses and names a game, a script entry the game can boot from exists,
+    every optimized-to-loose video really landed as a loose file (the archive's oversized
+    copy would silently play instead), and a named cover is a file. Returns the problems,
+    possibly empty; an empty list means the loader should list and start this game."""
+    problems = []
+    try:
+        with open(os.path.join(export_dir, "manifest.json"), encoding="utf-8") as f:
+            m = json.load(f)
+    except (OSError, ValueError) as e:
+        return ["manifest.json is missing or unreadable (%s); the loader may not list this game" % e]
+    game = os.path.join(export_dir, "game")
+    if not os.path.isdir(game):
+        problems.append("game/: no game/ folder in the export")
+    elif not any(os.path.exists(os.path.join(game, name)) for name in ("script.rpyc", "script.rpy")):
+        problems.append("game/: neither script.rpyc nor script.rpy is present; the game cannot start")
+    for rel in (m.get("performance") or {}).get("converted") or {}:
+        if not os.path.exists(os.path.join(game, *rel.split("/"))):
+            problems.append("%s: an optimized-to-loose video is missing from game/ - the "
+                            "archive's oversized copy would play instead" % rel)
+    cover = m.get("cover")
+    if cover and not os.path.exists(os.path.join(export_dir, cover)):
+        problems.append("%s: the cover file is missing; the loader shows a placeholder" % cover)
+    return problems
 
 
 class Local:

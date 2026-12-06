@@ -500,6 +500,108 @@ class ImporterTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(len(os.listdir(exports)), 1)
 
+    @unittest.skipUnless(HAVE_FFMPEG, "FFmpeg not installed")
+    def test_reencode_keeps_native_rate_and_caps_over_rate(self):
+        clip24 = self.path("clip24.webm")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24", "-t", "1",
+                        "-c:v", "libvpx", "-deadline", "realtime", clip24], check=True)
+        out24 = self.path("out24.webm")
+        self.assertIsNone(imp.reencode(clip24, out24, "vp8", fps=24.0),
+                          "a 24 fps source is not padded up to 30 duplicate frames")
+        self.assertEqual(imp.probe_video(shutil.which("ffprobe"), out24)["fps"], 24)
+        # an unknown rate (old manifests) keeps the historical cap
+        out_unknown = self.path("out-unknown.webm")
+        self.assertIsNone(imp.reencode(clip24, out_unknown, "vp8"))
+        self.assertEqual(imp.probe_video(shutil.which("ffprobe"), out_unknown)["fps"], 30)
+        # above the cap: frames are thrown away, as before
+        clip60 = self.path("clip60.webm")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=60", "-t", "1",
+                        "-c:v", "libvpx", "-deadline", "realtime", clip60], check=True)
+        out60 = self.path("out60.webm")
+        self.assertIsNone(imp.reencode(clip60, out60, "vp8", fps=60.0))
+        self.assertEqual(imp.probe_video(shutil.which("ffprobe"), out60)["fps"], 30)
+
+    def test_export_preflight_refuses_a_full_card_before_writing(self):
+        src = make_game(self.path("FakeQuest"))
+        m, gamedir, files = self.analyze_dir(src)
+        out = self.path("sd")
+        with mock.patch.object(exporter.shutil, "disk_usage", return_value=mock.Mock(free=0)):
+            with self.assertRaises(imp.Refused) as cm:
+                imp.export(m, gamedir, files, out, False)
+        self.assertIn("free some space", str(cm.exception))
+        self.assertFalse(os.path.exists(os.path.join(out, "switch")),
+                         "the refusal happens before a single byte is written")
+
+    def test_export_refuses_oversize_files_on_fat32(self):
+        src = make_game(self.path("FakeQuest"))
+        with open(os.path.join(src, "game", "huge.bin"), "wb") as f:
+            f.truncate(4 << 30)   # sparse: instant, 4 GiB on paper
+        m, gamedir, files = self.analyze_dir(src)
+        out = self.path("sd")
+        with mock.patch.object(exporter, "fs_name", return_value="FAT32"):
+            with self.assertRaises(imp.Refused) as cm:
+                imp.export(m, gamedir, files, out, False)
+        self.assertIn("FAT32", str(cm.exception))
+        self.assertIn("huge.bin", str(cm.exception))
+        self.assertFalse(os.path.exists(os.path.join(out, "switch")))
+
+    def test_verify_of_an_export(self):
+        src = make_game(self.path("FakeQuest"))
+        out = self.path("sd")
+        self.assertEqual(self.run_cli(src, "--out", out)[0], 0)
+        root = os.path.join(out, "switch", "renpy-loader", "games", "fake-quest")
+        code, _, err = self.run_cli(root, "--verify")
+        self.assertEqual((code, err), (0, ""))
+        with open(os.path.join(root, "manifest.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        m.setdefault("performance", {})["converted"] = {"video/missing.webm": ["vp8", [1920, 1080]]}
+        with open(os.path.join(root, "manifest.json"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(m))
+        code, _, err = self.run_cli(root, "--verify")
+        self.assertEqual(code, 1)
+        self.assertIn("problem:", err)
+        self.assertIn("video/missing.webm", err)
+        code, stdout, err = self.run_cli("", "--out", out, "--id", "fake-quest", "--verify")
+        self.assertEqual(code, 1)
+        self.assertIn("video/missing.webm", err)
+
+    def test_list_remove_and_debug_modes(self):
+        src = make_game(self.path("FakeQuest"))
+        out = self.path("sd")
+        self.assertEqual(self.run_cli(src, "--out", out)[0], 0)
+        root = os.path.join(out, "switch", "renpy-loader")
+        code, stdout, err = self.run_cli("", "--out", out, "--list")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("fake-quest", stdout)
+        self.assertIn("Fake Quest", stdout)
+        flag = os.path.join(root, "games", "fake-quest", "game", "rsl_debug.flag")
+        code, _, _ = self.run_cli("", "--out", out, "--id", "fake-quest", "--debug", "on")
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.exists(flag))
+        code, _, _ = self.run_cli("", "--out", out, "--id", "fake-quest", "--debug", "off")
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(flag))
+        code, stdout, _ = self.run_cli("", "--out", out, "--remove", "fake-quest")
+        self.assertEqual(code, 0)
+        self.assertIn("[dry run]", stdout)
+        self.assertTrue(os.path.exists(os.path.join(root, "games", "fake-quest")), "nothing moves without --yes")
+        code, stdout, _ = self.run_cli("", "--out", out, "--remove", "fake-quest", "--yes")
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(os.path.join(root, "games", "fake-quest")))
+        write(os.path.join(root, "saves", "fake-quest", "1-1.save"), b"player save")
+        code, stdout, _ = self.run_cli(src, "--out", out)
+        self.assertEqual(code, 0)
+        code, stdout, _ = self.run_cli("", "--out", out, "--remove", "fake-quest", "--yes")
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(os.path.join(root, "games", "fake-quest")))
+        self.assertTrue(os.path.exists(os.path.join(root, "saves", "fake-quest", "1-1.save")),
+                        "saves/<id> stays unless --saves")
+        code, stdout, _ = self.run_cli(src, "--out", out)   # back in, to exercise --saves
+        code, stdout, _ = self.run_cli("", "--out", out, "--remove", "fake-quest", "--yes", "--saves")
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(os.path.join(root, "saves", "fake-quest")),
+                         "--saves takes the save folder too")
+
     def test_macos_app_given_directly(self):
         app = self.path("Fake Quest.app")
         make_game(os.path.join(app, "Contents", "Resources", "autorun"))

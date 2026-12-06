@@ -16,9 +16,9 @@ The modules, in the order a game goes through them:
 from .analysis import analyze, load, report
 from .archives import member_parts, unpack
 from .common import ERRORS, ID_MAX, Refused, make_id, sha256
-from .exporter import export, set_art, videos_only
-from .library import compare, delete_game, exported_games, games_dir, is_ftp, read_art
-from .media import ART, image_size, make_art, probe_video
+from .exporter import export, human_bytes, set_art, videos_only
+from .library import compare, delete_game, exported_games, fs_name, games_dir, is_ftp, read_art, verify_export
+from .media import ART, image_size, make_art, probe_video, reencode
 from .recompile import DECOMPILERS, find_unrpyc
 from .rpa import read_member, rpa_index
 from .tools import FFMPEG, FFPROBE, TOOL_DIRS, WINDOWS, find_tool, rmtree, run_7z, seven_zip

@@ -191,21 +191,32 @@ def performance(gamedir, files, warnings, optimize, workdir=None):
     return issues, convert, extra, coverage, would_fix
 
 
-def reencode(source, target, codec, size=None):
-    """Re-encode a video at MAX_VIDEO_FPS with the same codec family; audio is copied.
+def reencode(source, target, codec, size=None, fps=None):
+    """Re-encode a video with the same codec family; audio is copied.
     size = (width, height) of the source as probed: when it exceeds the 1280x720
     handheld screen the video is scaled down to it (the Switch decodes video in
-    software, and 1080p costs about twice what 720p does). scale=1280:-2 keeps the
-    aspect and lands on a 720p-class frame. Returns an error string, or None."""
+    software, and 1080p costs about twice what 720p does).
+    fps = the source's frame rate as probed, or None when unknown. At most
+    MAX_VIDEO_FPS the video keeps its own timing - a 24 fps source is not padded
+    to 30 with duplicate frames (a quarter of the bitrate gone, no visible gain);
+    only a source above the cap gets the fps filter, which throws frames away.
+    A probed rate that does not divide into the cap cleanly (say 29.97) passes
+    through; the Switch's decoder does not care. Returns an error string, or None."""
     ffmpeg = find_tool(FFMPEG)
     if not ffmpeg:
         return "FFmpeg not found"
     tmp = target + ".part" + os.path.splitext(target)[1]
-    vf = "fps=%d" % MAX_VIDEO_FPS
+    chain = []
+    if fps is None or fps > MAX_VIDEO_FPS + 0.5:
+        chain.append("fps=%d" % MAX_VIDEO_FPS)
     if size:
-        vf += ",scale=1280:-2" if size[0] >= size[1] else ",scale=-2:720"
-    r = run([ffmpeg, "-v", "error", "-y", "-i", source, "-map", "0:v:0", "-map", "0:a?",
-             "-vf", vf] + ENCODERS[codec] + ["-c:a", "copy", tmp])
+        chain.append("scale=1280:-2" if size[0] >= size[1] else "scale=-2:720")
+    args = [ffmpeg, "-v", "error", "-y", "-i", source, "-map", "0:v:0", "-map", "0:a?",
+            "-c:a", "copy"]
+    if chain:
+        args += ["-vf", ",".join(chain)]
+    args += ENCODERS[codec] + [tmp]
+    r = run(args)
     if r.returncode != 0:
         if os.path.exists(tmp):
             os.remove(tmp)

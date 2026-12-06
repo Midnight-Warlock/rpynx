@@ -52,6 +52,10 @@ python3 importer/rsl_import.py SOURCE --out ftp://192.168.1.20:5000   # report +
 | `--id ID` | Choose the folder name yourself. It must already be in normalised form (see below). |
 | `--replace` | Update an existing export. Without it, the importer refuses if `games/<id>` exists. |
 | `--no-backup` | `--replace` and `--videos-only` copy the export they change to `switch/rpynx-backups/exports/<id>-<what>-<date>/` first (everything but `game/saves`, with a `RESTORE.txt`), and refuse the run if the card lacks the room. On by default. |
+| `--list` | List what the target holds: id, title, version, status, optimized-video count, size on card. Needs `--out`. |
+| `--verify` | Check an existing export - manifest, boot entry, optimized-to-loose videos, cover - and exit 1 naming the problems. SOURCE is the export root (or `--out` with `--id`). |
+| `--remove ID` | Remove that game from the target (needs `--out`); a dry run unless `--yes`. `--saves` deletes its `saves/<id>/` too. |
+| `--debug on\|off` | Write or remove the game-folder `rsl_debug.flag` that turns the loader runtime's diagnostics on (needs `--out` and `--id`). |
 | `--optimize` | Re-encode videos above 30 fps at 30 fps, at the same size and constant quality. Needs FFmpeg. See "Switch performance". |
 | `--cover IMAGE` | The game's cover in the loader, from any picture FFmpeg reads (a 2:3 poster suits it best). Default: the middle of the game's menu art. See "Cover". |
 | `--recompile` | Ren'Py 7 / Python 2 games only. Exports without `.rpyc`, so Ren'Py 8.5.3 compiles the `.rpy` sources with Python 3 (see below). |
@@ -420,6 +424,11 @@ The Switch decodes video in software, on a ~1 GHz Cortex-A57. Its screen is 1280
 handheld mode and 1920×1080 docked, and its GPU's largest texture is 4096×4096. The
 importer flags what loads the console. The findings go into `performance.issues` in the
 manifest, and the loader marks such games with `!` and shows the reasons.
+
+A re-encoded video keeps the source's frame rate when it is at or below 30 fps - a
+24 fps clip is not padded to 30 with duplicate frames - and only a source above the
+cap gets frames thrown away, down to 30. The size drop is the re-encode's point:
+the Switch plays the same picture for less decode work.
 
 Checks (videos need `ffprobe`; images are read from their headers). They cover loose files
 **and** the contents of standard `.rpa` archives:
