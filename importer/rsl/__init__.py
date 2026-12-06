@@ -17,7 +17,8 @@ from .analysis import analyze, load, report
 from .archives import member_parts, unpack
 from .common import ERRORS, ID_MAX, Refused, make_id, sha256
 from .exporter import export, human_bytes, set_art, videos_only
-from .library import compare, delete_game, exported_games, fs_name, games_dir, is_ftp, read_art, verify_export
+from .library import (align_pc_engine, compare, delete_game, exported_games, fs_name, games_dir,
+                      is_ftp, read_art, save_direction, verify_export)
 from .media import ART, image_size, make_art, probe_video, reencode
 from .recompile import DECOMPILERS, find_unrpyc
 from .rpa import read_member, rpa_index

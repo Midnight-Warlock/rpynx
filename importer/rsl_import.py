@@ -23,9 +23,9 @@ import os
 import sys
 import tempfile
 
-from rsl import (DECOMPILERS, ERRORS, export, games_dir, human_bytes, ID_MAX, load, make_art,
-                 make_id, report, rmtree, TOOL_DIRS, verify_export, videos_only, delete_game,
-                 exported_games)
+from rsl import (DECOMPILERS, ERRORS, align_pc_engine, export, games_dir, human_bytes, ID_MAX, load,
+                 make_art, make_id, report, rmtree, TOOL_DIRS, verify_export, videos_only, delete_game,
+                 exported_games, save_direction)
 
 
 def main(argv=None):
@@ -42,7 +42,11 @@ def main(argv=None):
                          "second replace within minutes of the first)")
     ap.add_argument("--list", action="store_true",
                     help="list what the target holds (id, title, version, status, optimized videos, "
-                         "size) instead of importing; needs --out")
+                         "size, save direction) instead of importing; needs --out")
+    ap.add_argument("--align", metavar="ENGINE_DIR",
+                    help="SOURCE is a PC game install: replace its lib/ and renpy/ with the renpy "
+                         "8.5.3 distribution in ENGINE_DIR, backing the old engine up first, so "
+                         "Switch saves load in the PC copy too")
     ap.add_argument("--verify", action="store_true",
                     help="check an existing export - manifest, boot entry, the optimized-to-loose "
                          "videos, cover - and exit 1 with the problems found; SOURCE is the export "
@@ -92,10 +96,27 @@ def main(argv=None):
     if a.tools:
         TOOL_DIRS[:] = [a.tools]
 
+    def show(done, total, rel, note):
+        if note:
+            print("  %s: %s" % (note, rel), flush=True)
+
     modes = [n for n, v in (("list", a.list), ("verify", a.verify), ("remove", a.remove),
-                            ("debug", a.debug)) if v]
+                            ("align", a.align), ("debug", a.debug)) if v]
     if len(modes) > 1:
-        ap.error("--list, --verify, --remove and --debug are separate modes; use one at a time")
+        ap.error("--list, --verify, --remove, --align and --debug are separate modes; use one at a time")
+    if a.align:
+        if a.out:
+            ap.error("--align works on the PC copy; --out is not involved")
+        if not a.source:
+            ap.error("--align needs SOURCE: the PC game install folder (with lib/ and renpy/)")
+        try:
+            r = align_pc_engine(a.source, a.align, show)
+        except ERRORS as e:
+            print("error: %s" % e, file=sys.stderr)
+            return 1
+        print("Backed up the old engine (renpy %s) to %s" % (r["current"], r["backup"]), flush=True)
+        print("Aligned to renpy %s: %s" % (r["new"], r["text"]), flush=True)
+        return 0
     if a.list:
         if not a.out:
             ap.error("--list needs --out")
@@ -111,9 +132,10 @@ def main(argv=None):
             for base, _, names in os.walk(os.path.join(games_dir(a.out), game_id)):
                 size += sum(os.path.getsize(os.path.join(base, n)) for n in names)
             conv = len((m.get("performance") or {}).get("converted") or {})
-            print("%-24s %-30s %-12s converted=%-4d %s" % (
+            verdict = save_direction(m.get("renpy_version"))[0]
+            print("%-24s %-30s %-12s converted=%-4d saves=%-14s %s" % (
                 game_id, "%s %s" % (m.get("title", "?"), m.get("version", "")),
-                m.get("status", "?"), conv, human_bytes(size)), flush=True)
+                m.get("status", "?"), conv, verdict, human_bytes(size)), flush=True)
         return 0
     if a.verify:
         root = a.source or (os.path.join(games_dir(a.out), a.id) if a.out and a.id else None)
@@ -156,10 +178,6 @@ def main(argv=None):
         else:
             print("diagnostics are already off for %s" % a.id, flush=True)
         return 0
-
-    def show(done, total, rel, note):
-        if note:
-            print("  %s: %s" % (note, rel), flush=True)
 
     if a.videos_only:
         tmp = tempfile.mkdtemp(prefix="rsl-videos-")

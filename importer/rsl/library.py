@@ -6,10 +6,12 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import tempfile
+import time
 import urllib.parse
 
-from .analysis import game_files, script_hashes, title_and_id
+from .analysis import game_files, renpy_version, script_hashes, title_and_id
 from .archives import unpack
 from .common import examples, is_junk, Refused
 from .rpa import rpa_index
@@ -52,6 +54,103 @@ def fs_name(path):
     except (OSError, AttributeError, ValueError):
         pass
     return None
+
+
+RUNTIME_RENPY = (8, 5, 3)   # the renpy the Switch runtime carries; sync when the runtime moves
+
+
+def _version_tuple(text):
+    """(major, minor, micro) out of a version string like "8.3.7.25031702", or None."""
+    if not text:
+        return None
+    nums = re.findall(r"\d+", str(text).split("+")[0])
+    if len(nums) < 2:
+        return None
+    return tuple(int(n) for n in nums[:3])
+
+
+def save_direction(pc_version):
+    """Where saves can travel between a PC copy on pc_version and the Switch runtime.
+    Ren'Py saves are one-way: a newer engine unpickles older saves (its own compat
+    machinery), an older engine cannot materialize newer save classes (the
+    renpy.astsupport module, born after 8.3.7, is a real case: saves written by the
+    8.5 runtime died in an 8.3.7 PC copy with ModuleNotFoundError). Returns
+    (verdict, text), verdict being "both", "pc-to-switch", "switch-to-pc" or "unknown"."""
+    rt = "renpy %d.%d.%d" % RUNTIME_RENPY
+    pc_t = _version_tuple(pc_version)
+    if pc_t is None:
+        return "unknown", ("the PC engine version is unknown; test a save both ways before "
+                           "relying on one direction")
+    pc = "renpy %s" % pc_version
+    if pc_t == RUNTIME_RENPY:
+        return "both", ("the PC engine is %s, the same as the Switch: saves travel both ways" % pc)
+    if pc_t < RUNTIME_RENPY:
+        return "pc-to-switch", ("saves from the PC copy (%s, older than the Switch's %s) load on the "
+                                "Switch, but Switch saves won't load in this PC copy - one-way "
+                                "compatibility: newer engines read older saves, never the reverse" % (pc, rt))
+    return "switch-to-pc", ("saves written on the Switch (%s, older than this PC copy's %s) load on "
+                            "the PC, but PC saves won't load on the Switch - one-way compatibility "
+                            "in the other direction" % (rt, pc))
+
+
+def align_pc_engine(game_dir, engine_dir, progress=None):
+    """Replaces a PC game's engine (lib/ and renpy/) with the one in engine_dir, so the PC
+    copy runs the same renpy as the Switch runtime and its saves travel both ways. The old
+    engine is copied into game_dir/rsl-engine-backup-<stamp> first (with a RESTORE.txt), and
+    a downgrade is refused: renpy's backwards compatibility runs one way, so aligning means
+    moving the PC copy UP. Returns {"current", "new", "backup", "verdict", "text"}."""
+    progress = progress or (lambda *a: None)
+    game, engine = os.path.abspath(game_dir), os.path.abspath(engine_dir)
+    if not all(os.path.isdir(os.path.join(t, part))
+               for t, part in ((game, "renpy"), (engine, "renpy"), (engine, "lib"))):
+        raise Refused("expected renpy distribution layouts: each of the game (%s) and the engine "
+                      "(%s) needs a renpy/ folder, and the engine a lib/ folder too" % (game, engine))
+    if not os.path.isdir(os.path.join(game, "lib")):
+        raise Refused("the game has no lib/ folder to replace with the engine's")
+    current = renpy_version(game, None)
+    new = renpy_version(engine, None)
+    if not current or not new:
+        raise Refused("cannot read the game's or the engine's renpy version (renpy/vc_version.py)")
+    cur_t, new_t = _version_tuple(current), _version_tuple(new)
+    if cur_t == new_t:
+        raise Refused("the game already runs the engine's renpy (%s); nothing to align" % new)
+    if new_t < cur_t:
+        raise Refused("refusing a downgrade: the game is on renpy %s, the engine offers %s, and "
+                      "renpy saves only flow newer-engine to older-engine" % (current, new))
+
+    def count(base):
+        return sum(len(names) for _, _, names in os.walk(base)) + 1 if os.path.isdir(base) else 0
+
+    total = sum(count(os.path.join(t, p)) for t, p in ((game, "lib"), (game, "renpy"),
+                                                       (engine, "lib"), (engine, "renpy")))
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = os.path.join(game, "rsl-engine-backup-" + stamp)
+    os.makedirs(backup)
+    try:
+        with open(os.path.join(backup, "RESTORE.txt"), "w", encoding="utf-8") as f:
+            f.write("Backup of this game's engine (renpy %s), made before it was aligned to the "
+                    "engine the rpynx importer was given (renpy %s).\nTo restore: delete the "
+                    "game's lib/ and renpy/ folders and move these two back.\n" % (current, new))
+        done = [0]
+
+        def copy_files(src, dst, note):
+            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"),
+                            copy_function=lambda s, d: (progress(done[0] + 1, total, os.path.basename(d), note),
+                                                        shutil.copyfile(s, d),
+                                                        done.__setitem__(0, done[0] + 1))[2])
+
+        for part in ("lib", "renpy"):
+            copy_files(os.path.join(game, part), os.path.join(backup, part), "backing up the old engine")
+        for part in ("lib", "renpy"):
+            src = os.path.join(game, part)
+            shutil.rmtree(src)
+            copy_files(os.path.join(engine, part), src, "aligning to renpy %s" % new)
+    except BaseException:
+        shutil.rmtree(backup, ignore_errors=True)   # nothing half-made stays behind a refusal
+        raise
+    verdict, text = save_direction(new)
+    progress(total, total, "", "aligned %s to %s: %s" % (current, new, text))
+    return {"current": current, "new": new, "backup": backup, "verdict": verdict, "text": text}
 
 
 def verify_export(export_dir):

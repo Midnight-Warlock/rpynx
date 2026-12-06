@@ -602,6 +602,47 @@ class ImporterTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(root, "saves", "fake-quest")),
                          "--saves takes the save folder too")
 
+    def test_save_direction(self):
+        self.assertEqual(imp.save_direction("8.5.3.26051504")[0], "both")
+        self.assertIn("both ways", imp.save_direction("8.5.3.26051504")[1])
+        self.assertEqual(imp.save_direction("8.3.7.25031702")[0], "pc-to-switch")
+        self.assertEqual(imp.save_direction("8.1.3.23090501")[0], "pc-to-switch")
+        self.assertEqual(imp.save_direction("8.6.0.26095201")[0], "switch-to-pc")
+        self.assertEqual(imp.save_direction("7.4.11.2249")[0], "pc-to-switch")
+        self.assertEqual(imp.save_direction(None)[0], "unknown")
+
+    def test_align_pc_engine(self):
+        game = make_game(self.path("HalfwayHousePC"))
+        write(os.path.join(game, "renpy", "vc_version.py"), "version = '8.3.7.25031702'\n")
+        os.makedirs(os.path.join(game, "lib", "py3-mac-universal"), exist_ok=True)
+        write(os.path.join(game, "lib", "py3-mac-universal", "old-renpy.exe"), b"MZ old")
+        engine = make_game(self.path("EnginePack853"))   # make_game ships renpy 8.5.3
+        code, stdout, err = self.run_cli(game, "--align", engine)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Aligned to renpy 8.5.3", stdout)
+        self.assertIn("both ways", stdout)
+        with open(os.path.join(game, "renpy", "vc_version.py"), encoding="utf-8") as f:
+            self.assertIn("8.5.3.26051504", f.read())
+        self.assertTrue(os.path.exists(os.path.join(game, "lib", "py3-mac-universal")))
+        backups = [b for b in os.listdir(game) if b.startswith("rsl-engine-backup-")]
+        self.assertEqual(len(backups), 1)
+        backup = os.path.join(game, backups[0])
+        with open(os.path.join(backup, "renpy", "vc_version.py"), encoding="utf-8") as f:
+            self.assertIn("8.3.7.25031702", f.read())
+        self.assertTrue(os.path.exists(os.path.join(backup, "RESTORE.txt")))
+        self.assertTrue(os.path.exists(os.path.join(backup, "lib", "py3-mac-universal", "old-renpy.exe")))
+        # re-align: nothing to do; downgrade: refused
+        code, _, err = self.run_cli(game, "--align", engine)
+        self.assertEqual(code, 1)
+        self.assertIn("already runs the engine's renpy", err)
+        old_engine = make_game(self.path("EnginePackOld"))
+        write(os.path.join(old_engine, "renpy", "vc_version.py"), "version = '8.2.3.24061301'\n")
+        code, _, err = self.run_cli(game, "--align", old_engine)
+        self.assertEqual(code, 1)
+        self.assertIn("refusing a downgrade", err)
+        self.assertEqual(len([b for b in os.listdir(game) if b.startswith("rsl-engine-backup-")]), 1,
+                         "the refusals happen before any backup is made")
+
     def test_macos_app_given_directly(self):
         app = self.path("Fake Quest.app")
         make_game(os.path.join(app, "Contents", "Resources", "autorun"))
