@@ -51,6 +51,7 @@ python3 importer/rsl_import.py SOURCE --out ftp://192.168.1.20:5000   # report +
 | `--out DIR` | Export to `DIR/switch/renpy-loader/games/<id>/` (`game/` + `manifest.json`). `ftp://HOST:PORT` uploads to the Switch instead (see "Switch over FTP"). |
 | `--id ID` | Choose the folder name yourself. It must already be in normalised form (see below). |
 | `--replace` | Update an existing export. Without it, the importer refuses if `games/<id>` exists. |
+| `--no-backup` | `--replace` and `--videos-only` copy the export they change to `switch/rpynx-backups/exports/<id>-<what>-<date>/` first (everything but `game/saves`, with a `RESTORE.txt`), and refuse the run if the card lacks the room. On by default. |
 | `--optimize` | Re-encode videos above 30 fps at 30 fps, at the same size and constant quality. Needs FFmpeg. See "Switch performance". |
 | `--cover IMAGE` | The game's cover in the loader, from any picture FFmpeg reads (a 2:3 poster suits it best). Default: the middle of the game's menu art. See "Cover". |
 | `--recompile` | Ren'Py 7 / Python 2 games only. Exports without `.rpyc`, so Ren'Py 8.5.3 compiles the `.rpy` sources with Python 3 (see below). |
@@ -221,6 +222,10 @@ These are not copied:
 - symlinks, `.DS_Store`, `._*` and `__MACOSX`.
 
 How `--replace` works:
+- With the backup enabled (it is, by default; the window's Export options has the checkbox),
+  the existing export is first copied to `switch/rpynx-backups/exports/<id>-pre-replace-<date>/`
+  (everything but `game/saves`; a `RESTORE.txt` explains the undo). If the card has less free
+  room than the copy needs, the run is refused before anything changes.
 - The new `game/` is staged next to the export and swapped in by rename.
 - An existing `game/saves/` is moved into the new `game/`. Ren'Py on the console writes saves
   there as well as to `saves/<id>`.
