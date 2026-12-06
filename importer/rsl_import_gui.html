@@ -283,6 +283,8 @@ td .chip { margin-top: 0; }
     <h3>Export</h3>
     <div class="row"><span class="muted small">Target</span><strong id="sd-label">not chosen</strong><button data-go="sd">Change…</button></div>
     <label><input type="checkbox" id="replace"> Replace an existing export of this game (saves are kept)</label>
+    <label><input type="checkbox" id="backup"> Back up the current export before replacing it
+      (<span class="muted small">switch/rpynx-backups/exports/ on the target; the rest stays where it is)</span></label>
     <div class="row" style="margin-top:16px">
       <button class="primary" id="export" disabled>Export</button><button id="cancel" disabled>Cancel</button>
       <progress id="bar" value="0" max="1"></progress>
@@ -550,7 +552,7 @@ async function exportGame() {
   state.cancelling = false;
   updateButtons();
   say(isFtp(state.sd) ? "Uploading to the Switch…" : "Exporting…");
-  const r = await call("export", state.sd, $("replace").checked);
+  const r = await call("export", state.sd, $("replace").checked, $("backup").checked);
   state.busy = null;
   if (r.error) {
     say(r.error, true);
@@ -670,6 +672,7 @@ document.querySelectorAll("#optimize, #recompile, #decompile, [name=decompiler],
   e.addEventListener("change", invalidate);
   e.addEventListener("input", invalidate);
 });
+$("backup").onchange = () => call("settings", "backup", $("backup").checked);
 document.querySelectorAll("[data-enable]").forEach(b => b.onclick = () => {
   $(b.dataset.enable).checked = true;
   invalidate();
@@ -715,6 +718,8 @@ drop.addEventListener("dragleave", e => { if (!drop.contains(e.relatedTarget)) d
 
 async function start() {
   api = window.pywebview.api;
+  const saved = await call("settings", "backup");
+  $("backup").checked = saved !== false;   // default: back up
   showTools();
   const cards = await call("sd_cards");
   const found = $("sd-found");

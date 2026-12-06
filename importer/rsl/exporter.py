@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unicodedata
 
 from .common import ERRORS, Refused
@@ -73,6 +74,74 @@ def copy_files(manifest, gamedir, files, extra, progress, put, workdir):
     progress(len(todo), len(todo), "", "")
 
 
+def backup_export(export_dir, game_id, suffix, progress=None):
+    """Copies an existing export's files into <switch>/rpynx-backups/exports/<id>-<suffix>-<stamp>,
+    everything in the export but its game/saves (Ren'Py keeps saves across replaces, and they
+    also live in saves/<id>). Checks the drive has room first and refuses without copying a byte
+    when it has not, so --replace and --videos-only can call this just before they change
+    anything, on the safe side of their one-way steps. progress(done, total, rel, note) tracks
+    the copy. Returns the backup folder; raises Refused leaving nothing behind."""
+    progress = progress or (lambda *a: None)
+    loader = None
+    p = os.path.abspath(export_dir)
+    for _ in range(6):
+        if os.path.basename(p).lower() == "renpy-loader":
+            loader = p
+            break
+        p = os.path.dirname(p)
+    if loader:
+        # <out>/switch/renpy-loader/... -> backups next to the runtime backups
+        # at <out>/switch/rpynx-backups.
+        root = os.path.join(os.path.dirname(loader), "rpynx-backups", "exports")
+    else:   # a tree set up by hand; keep the backup inside the export root
+        root = os.path.join(export_dir, "rpynx-backups", "exports")
+    if is_ftp(root):
+        return None   # the other side of an FTP link is out of this process's reach
+    todo, total = [], 0
+    for base, dirs, names in os.walk(export_dir):
+        if base == os.path.join(export_dir, "game"):
+            dirs[:] = [d for d in dirs if d != "saves"]   # kept through replaces; also in saves/<id>
+        for name in names:
+            todo.append(os.path.join(base, name))
+            total += os.path.getsize(os.path.join(base, name))
+    os.makedirs(root, exist_ok=True)
+    free = shutil.disk_usage(root).free
+    if free < total:
+        raise Refused("backing up %s first needs %s free on the card, only %s left; free some space "
+                      "or skip the backup (--no-backup on the command line, the window's checkbox)"
+                      % (human_bytes(total), human_bytes(free)))
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = os.path.join(root, "%s-%s-%s" % (game_id, suffix, stamp))
+    n = 1   # two replaces inside one minute
+    while os.path.lexists(backup):
+        n += 1
+        backup = os.path.join(root, "%s-%s-%s-%d" % (game_id, suffix, stamp, n))
+    os.makedirs(backup)
+    try:
+        for i, source in enumerate(sorted(todo)):
+            target = os.path.join(backup, os.path.relpath(source, export_dir))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copyfile(source, target)
+            progress(i + 1, len(todo), os.path.relpath(source, export_dir), "backing up")
+        with open(os.path.join(backup, "RESTORE.txt"), "w", encoding="utf-8") as f:
+            f.write("Backup of the rpynx export of %s made before it was replaced (%s).\n"
+                    "To restore: quit the loader, delete games/%s on the card, and copy the\n"
+                    "contents of this folder (game/, manifest.json, ...) back to games/%s/.\n"
+                    % (game_id, time.strftime("%Y-%m-%d %H:%M"), game_id, game_id))
+        progress(len(todo), len(todo), "", "backed up the previous export to %s" % backup)
+    except BaseException:
+        shutil.rmtree(backup, ignore_errors=True)   # nothing half-made stays behind a refusal
+        raise
+    return backup
+
+
+def human_bytes(n):
+    for unit, step in (("GB", 1000 ** 3), ("MB", 1000 ** 2), ("KB", 1000)):
+        if n >= step:
+            return "%.1f %s" % (n / step, unit)
+    return "%d bytes" % n
+
+
 def keep_chosen(manifest, art, old):
     """--replace: a cover the user chose before (in the window, with --cover or on the
     Switch) stays, unless this export brings a chosen one too. Updates manifest and art;
@@ -87,13 +156,15 @@ def keep_chosen(manifest, art, old):
     return keep
 
 
-def export(manifest, gamedir, files, out, replace, extra=None, progress=None, art=None):
+def export(manifest, gamedir, files, out, replace, extra=None, progress=None, art=None, backup=False):
     """Writes games/<id>/game, manifest.json and the pictures in art ({key: path}, from
     make_art()). Refuses to overwrite unless replace; keeps game/saves (Ren'Py writes saves
     there too) and the pictures the user chose, and never touches saves/<id>.
     progress(done, total, rel, note) is called before each file, note being "re-encoding
     1/2" or ""; if it raises, the staged copy is removed and the old export stays as it was.
-    Over FTP it is also called during an upload, with done + the fraction sent."""
+    Over FTP it is also called during an upload, with done + the fraction sent.
+    A replace that gets backup=True copies the existing export to switch/rpynx-backups/exports/
+    first (refusing the whole export if the card lacks the room), --no-backup leaves it off."""
     if manifest["status"] == "unsupported":
         raise Refused("not exported: no runtime can run this game")
     progress = progress or (lambda *a: None)
@@ -105,6 +176,8 @@ def export(manifest, gamedir, files, out, replace, extra=None, progress=None, ar
     if os.path.lexists(dest) and not replace:
         raise Refused("%s already exists; pass --replace to update its game/ and manifest.json "
                       "(saves are kept)" % dest)
+    if replace and backup and os.path.isdir(dest):
+        backup_export(dest, manifest["id"], "pre-replace", progress)
     try:
         with open(os.path.join(dest, "manifest.json"), encoding="utf-8") as f:
             keep_chosen(manifest, art, json.load(f))   # the kept files stay where they are
@@ -140,20 +213,24 @@ def export(manifest, gamedir, files, out, replace, extra=None, progress=None, ar
     return dest
 
 
-def videos_only(source, tmp, progress=None):
+def videos_only(source, tmp, progress=None, backup=False):
     """--videos-only: re-encode an existing export's oversized or over-fps videos in place,
     without touching the rest of the export. source is the export root (the games/<id>/
     folder): its game tree is scanned as a source, every conversion is written back into
     game/ as a loose copy (Ren'Py loads loose files before the archive's), and the export's
     manifest is updated in place. The archive member stays for the PC game; a copy already
     in game/ that is within the Switch's limits is kept as is (it shadows the archive).
-    Returns the summary line for the CLI."""
+    With backup=True the game/ is copied to switch/rpynx-backups/exports/ first, before
+    anything is written into it. Returns the summary line for the CLI."""
     with open(os.path.join(source, "manifest.json"), encoding="utf-8") as f:
         exported = json.load(f)
     manifest, gamedir, files, extra = load(source, tmp, exported["id"], optimize=True)
     convert = manifest["performance"]["converted"]
     if not convert:
         return "%s: all its videos are already within the Switch's limits" % exported["id"]
+    backup_dir = None
+    if backup and os.path.isdir(os.path.join(source, "game")):
+        backup_dir = backup_export(source, exported["id"], "pre-videos", progress)
     ffprobe = find_tool(FFPROBE)
     total, encoded, shadowed, failed, errors = len(convert), [], [], [], {}
     for done, rel in enumerate(sorted(convert)):
@@ -191,7 +268,10 @@ def videos_only(source, tmp, progress=None):
         parts.append("kept %d in-game copies" % len(shadowed))
     if failed:
         parts.append("%d FAILED (%s)" % (len(failed), errors[failed[0]]))
-    return "%s: %s (of %d)" % (exported["id"], ", ".join(parts), total)
+    summary = "%s: %s (of %d)" % (exported["id"], ", ".join(parts), total)
+    if backup_dir:
+        summary += "; the previous game/ is backed up to %s" % backup_dir
+    return summary
 
 
 def ftp_export(manifest, gamedir, files, out, replace, extra, progress, art):

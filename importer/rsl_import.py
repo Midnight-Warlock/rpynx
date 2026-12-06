@@ -32,6 +32,10 @@ def main(argv=None):
                                   "FTP (the loader's Add games over Wi-Fi, or sphaira); writes switch/renpy-loader/games/<id>")
     ap.add_argument("--id", help="game id (folder name); default from the title")
     ap.add_argument("--replace", action="store_true", help="update an existing export (saves are kept)")
+    ap.add_argument("--no-backup", action="store_true",
+                    help="--replace and --videos-only copy the export they change to "
+                         "switch/rpynx-backups/exports first; pass this to skip that (e.g. on a "
+                         "second replace within minutes of the first)")
     ap.add_argument("--optimize", action="store_true",
                     help="re-encode videos above 30 fps at 30 fps (same size, needs FFmpeg)")
     ap.add_argument("--videos-only", action="store_true",
@@ -75,7 +79,7 @@ def main(argv=None):
     if a.videos_only:
         tmp = tempfile.mkdtemp(prefix="rsl-videos-")
         try:
-            print(videos_only(a.source, tmp, show), flush=True)
+            print(videos_only(a.source, tmp, show, not a.no_backup), flush=True)
         except ERRORS as e:
             print("error: %s" % e, file=sys.stderr)
             return 1
@@ -91,7 +95,8 @@ def main(argv=None):
         art = make_art(manifest, gamedir, files, tmp, a.cover)
         print(report(manifest), flush=True)
         if a.out:
-            print("Exported to %s" % export(manifest, gamedir, files, a.out, a.replace, extra, show, art))
+            print("Exported to %s" % export(manifest, gamedir, files, a.out, a.replace, extra, show, art,
+                                            not a.no_backup))
         return 0
     except ERRORS as e:
         print("error: %s" % e, file=sys.stderr)

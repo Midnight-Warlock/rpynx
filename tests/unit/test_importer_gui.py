@@ -76,6 +76,25 @@ class ApiTest(unittest.TestCase):
         self.assertIn("cancelled", self.api.export(self.sd)["error"])
         self.assertEqual(os.listdir(self.games), [], "the staged copy is removed")
 
+    def test_replace_backup_toggle_and_settings(self):
+        self.api.analyze(make_game(os.path.join(self.tmp, "FakeQuest")))
+        self.api.export(self.sd)
+        with mock.patch.object(gui, "SETTINGS_FILE", os.path.join(self.tmp, "settings.json")):
+            self.assertIsNone(self.api.settings("backup"))
+            self.api.settings("backup", False)
+            self.assertFalse(self.api.settings("backup"))
+        r = self.api.export(self.sd, True, True)
+        self.assertIn("dest", r)
+        exports = os.path.join(self.sd, "switch", "rpynx-backups", "exports")
+        self.assertEqual(len(os.listdir(exports)), 1)
+        backup = os.path.join(exports, os.listdir(exports)[0])
+        self.assertTrue(backup.startswith(os.path.join(exports, "fake-quest-pre-replace-")), backup)
+        self.assertTrue(os.path.exists(os.path.join(backup, "game", "script.rpy")))
+        self.assertFalse(os.path.exists(os.path.join(backup, "game", "saves")))
+        r = self.api.export(self.sd, True, False)   # the toggle off: no new backup
+        self.assertIn("dest", r)
+        self.assertEqual(len(os.listdir(exports)), 1)
+
     def test_library_lists_hand_copied_and_broken_games(self):
         write(os.path.join(self.games, "by-hand", "game", "script.rpy"), "label start:\n")
         write(os.path.join(self.games, "broken", "manifest.json"), "{not json")

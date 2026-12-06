@@ -20,6 +20,7 @@ import time
 import rsl as imp
 
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rsl_import_gui.html")
+SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rsl_gui_settings.json")
 MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp", ".png": "image/png"}
 
 
@@ -161,7 +162,24 @@ class Api:
             return {"error": str(e)}
         return self.art(sd, game_id)
 
-    def export(self, sd, replace=False):
+    def settings(self, key, value=None):
+        """The window's remembered options, in rsl_gui_settings.json next to this file.
+        key alone reads it; key + value stores it. Losing the file only resets options."""
+        try:
+            with open(SETTINGS_FILE, encoding="utf-8") as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            saved = {}
+        if value is None:
+            return saved.get(key)
+        try:
+            with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+                json.dump(dict(saved, **{key: value}), f)
+        except OSError:
+            pass   # a preference must never block an export
+        return {}
+
+    def export(self, sd, replace=False, backup=False):
         if not self._loaded:
             return {"error": "Analyze a game first."}
         if not sd:
@@ -179,7 +197,7 @@ class Api:
         with self._working:
             self._cancel.clear()
             try:
-                dest = imp.export(manifest, gamedir, files, sd, replace, extra, progress, self._art)
+                dest = imp.export(manifest, gamedir, files, sd, replace, extra, progress, self._art, backup)
             except Cancelled:
                 return {"error": "Export cancelled. The %s is as it was before." % (
                     "Switch" if imp.is_ftp(sd) else "SD card")}

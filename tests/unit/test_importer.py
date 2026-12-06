@@ -451,6 +451,55 @@ class ImporterTest(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(os.path.join(root, "games"))), ["fake-quest"],
                          "no staging folder is left behind")
 
+    def test_replace_backs_up_the_previous_export(self):
+        src = make_game(self.path("FakeQuest"))
+        out = self.path("sd")
+        root = os.path.join(out, "switch", "renpy-loader")
+        self.assertEqual(self.run_cli(src, "--out", out)[0], 0)
+        write(os.path.join(src, "game", "new.rpy"), "label new:\n")
+        code, out_text, err = self.run_cli(src, "--out", out, "--replace")
+        self.assertEqual(code, 0, err)
+        exports = os.path.join(out, "switch", "rpynx-backups", "exports")
+        self.assertEqual(len(os.listdir(exports)), 1)
+        backup = os.path.join(exports, os.listdir(exports)[0])
+        self.assertTrue(backup.startswith(os.path.join(exports, "fake-quest-pre-replace-")), backup)
+        self.assertFalse(os.path.exists(os.path.join(backup, "game", "new.rpy")),
+                         "the backup holds the export as it was before the replace")
+        self.assertTrue(os.path.exists(os.path.join(backup, "game", "script.rpy")))
+        self.assertTrue(os.path.exists(os.path.join(backup, "manifest.json")))
+        self.assertTrue(os.path.exists(os.path.join(backup, "RESTORE.txt")))
+        self.assertFalse(os.path.exists(os.path.join(backup, "game", "saves")),
+                         "saves are not part of the backup")
+        self.assertIn("backed up the previous export to", out_text)
+        # --no-backup: a second replace adds no backup folder
+        before = sorted(os.listdir(exports))
+        code, _, err = self.run_cli(src, "--out", out, "--replace", "--no-backup")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(os.listdir(exports)), before)
+
+    def test_videos_only_backs_up_game_in_place(self):
+        src = make_game(self.path("FakeQuest"))
+        clip = self.path("big.webm")
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30", "-t", "1",
+                        "-c:v", "libvpx", "-deadline", "realtime", clip], check=True)
+        with open(clip, "rb") as f:
+            make_rpa(os.path.join(src, "game", "media.rpa"), {"video/big.webm": f.read()})
+        out = self.path("sd")
+        self.assertEqual(self.run_cli(src, "--out", out)[0], 0)
+        export_root = os.path.join(out, "switch", "renpy-loader", "games", "fake-quest")
+        code, out_text, err = self.run_cli(export_root, "--videos-only")
+        self.assertEqual(code, 0, err)
+        exports = os.path.join(out, "switch", "rpynx-backups", "exports")
+        self.assertEqual(len(os.listdir(exports)), 1)
+        backup = os.path.join(exports, os.listdir(exports)[0])
+        self.assertTrue(backup.startswith(os.path.join(exports, "fake-quest-pre-videos-")), backup)
+        self.assertIn("backed up to", out_text)
+        self.assertIn("re-encoded 1", out_text)
+        # a pass that finds nothing to do adds no backup folder
+        code, out_text, err = self.run_cli(export_root, "--videos-only", "--no-backup")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(os.listdir(exports)), 1)
+
     def test_macos_app_given_directly(self):
         app = self.path("Fake Quest.app")
         make_game(os.path.join(app, "Contents", "Resources", "autorun"))
