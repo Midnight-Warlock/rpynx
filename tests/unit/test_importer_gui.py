@@ -76,6 +76,19 @@ class ApiTest(unittest.TestCase):
         self.assertIn("cancelled", self.api.export(self.sd)["error"])
         self.assertEqual(os.listdir(self.games), [], "the staged copy is removed")
 
+    def test_export_popup_toggle(self):
+        self.api.analyze(make_game(os.path.join(self.tmp, "FakeQuest")))
+        with mock.patch.object(gui, "alert_popup") as pop:
+            self.api.export(self.sd, alert=True)
+            self.assertEqual(pop.call_count, 1)
+            self.assertIn("Exported Fake Quest", str(pop.call_args))
+        with mock.patch.object(gui, "alert_popup") as pop:
+            self.api.export(self.sd, True, False, alert=False)   # replaced again, popup off
+            self.assertEqual(pop.call_count, 0)
+        with mock.patch.object(gui, "alert_popup") as pop:   # no alert arg: off (older pages)
+            self.api.export(self.sd)
+            self.assertEqual(pop.call_count, 0)
+
     def test_replace_backup_toggle_and_settings(self):
         self.api.analyze(make_game(os.path.join(self.tmp, "FakeQuest")))
         self.api.export(self.sd)

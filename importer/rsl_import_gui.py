@@ -12,6 +12,7 @@ import base64
 import glob
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -22,6 +23,25 @@ import rsl as imp
 PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rsl_import_gui.html")
 SETTINGS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rsl_gui_settings.json")
 MIME = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".bmp": "image/bmp", ".png": "image/png"}
+
+
+def alert_popup(text, title="rpynx importer"):
+    """A system popup that shows over whatever is covering the window: MessageBoxW on
+    Windows, osascript on macOS, notify-send on other desktops. Best effort - when the
+    desktop has none, the window's own status line still has it."""
+    try:
+        if imp.WINDOWS:
+            import ctypes
+            return ctypes.windll.user32.MessageBoxW(0, text, title, 0x40 | 0x40000)   # info, topmost
+        if sys.platform == "darwin":
+            return subprocess.run(["osascript", "-e", 'display dialog "%s" with title "%s" buttons'
+                                   '{"OK"} default button "OK"' % (text.replace("\\", "\\\\")
+                                                                   .replace('"', '\\"'), title)],
+                                  timeout=600, check=False).returncode
+        return subprocess.Popen(["notify-send", "-a", title, text], cwd="/",
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    except Exception:
+        return None
 
 
 def data_url(name, data):
@@ -179,7 +199,7 @@ class Api:
             pass   # a preference must never block an export
         return {}
 
-    def export(self, sd, replace=False, backup=False):
+    def export(self, sd, replace=False, backup=False, alert=False):
         if not self._loaded:
             return {"error": "Analyze a game first."}
         if not sd:
@@ -203,6 +223,10 @@ class Api:
                     "Switch" if imp.is_ftp(sd) else "SD card")}
             except imp.ERRORS as e:
                 return {"error": str(e)}
+        if alert and dest:
+            threading.Thread(target=alert_popup,
+                             args=("Exported %s to\n%s" % (manifest.get("title", ""), dest),),
+                             daemon=True).start()
         return {"dest": dest, "manifest": manifest, "report": imp.report(manifest)}   # notes failed re-encodes
 
     def delete(self, sd, game_id, saves=False):

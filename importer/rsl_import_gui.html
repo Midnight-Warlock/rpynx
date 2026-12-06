@@ -285,6 +285,8 @@ td .chip { margin-top: 0; }
     <label><input type="checkbox" id="replace"> Replace an existing export of this game (saves are kept)</label>
     <label><input type="checkbox" id="backup"> Back up the current export before replacing it
       (<span class="muted small">switch/rpynx-backups/exports/ on the target; the rest stays where it is)</span></label>
+    <label><input type="checkbox" id="alert"> Pop up a window alert when an export finishes
+      (<span class="muted small">shows over other windows, so a covered one is not missed)</span></label>
     <div class="row" style="margin-top:16px">
       <button class="primary" id="export" disabled>Export</button><button id="cancel" disabled>Cancel</button>
       <progress id="bar" value="0" max="1"></progress>
@@ -552,7 +554,7 @@ async function exportGame() {
   state.cancelling = false;
   updateButtons();
   say(isFtp(state.sd) ? "Uploading to the Switch…" : "Exporting…");
-  const r = await call("export", state.sd, $("replace").checked, $("backup").checked);
+  const r = await call("export", state.sd, $("replace").checked, $("backup").checked, $("alert").checked);
   state.busy = null;
   if (r.error) {
     say(r.error, true);
@@ -673,6 +675,7 @@ document.querySelectorAll("#optimize, #recompile, #decompile, [name=decompiler],
   e.addEventListener("input", invalidate);
 });
 $("backup").onchange = () => call("settings", "backup", $("backup").checked);
+$("alert").onchange = () => call("settings", "alert", $("alert").checked);
 document.querySelectorAll("[data-enable]").forEach(b => b.onclick = () => {
   $(b.dataset.enable).checked = true;
   invalidate();
@@ -718,8 +721,10 @@ drop.addEventListener("dragleave", e => { if (!drop.contains(e.relatedTarget)) d
 
 async function start() {
   api = window.pywebview.api;
-  const saved = await call("settings", "backup");
-  $("backup").checked = saved !== false;   // default: back up
+  const savedBackup = await call("settings", "backup");
+  $("backup").checked = savedBackup !== false;   // default: back up
+  const savedAlert = await call("settings", "alert");
+  $("alert").checked = savedAlert !== false;   // default: alert popup
   showTools();
   const cards = await call("sd_cards");
   const found = $("sd-found");

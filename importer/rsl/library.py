@@ -12,6 +12,7 @@ import urllib.parse
 from .analysis import game_files, script_hashes, title_and_id
 from .archives import unpack
 from .common import examples, is_junk, Refused
+from .rpa import rpa_index
 from .recompile import recompiled
 from .tools import rmtree, WINDOWS
 
@@ -68,8 +69,25 @@ def verify_export(export_dir):
     game = os.path.join(export_dir, "game")
     if not os.path.isdir(game):
         problems.append("game/: no game/ folder in the export")
-    elif not any(os.path.exists(os.path.join(game, name)) for name in ("script.rpyc", "script.rpy")):
-        problems.append("game/: neither script.rpyc nor script.rpy is present; the game cannot start")
+    else:
+        # A boot entry: a loose script - or, like many distributions, scripts packed in a
+        # standard .rpa the loader reads. Only fail when neither shape holds anything.
+        if any(os.path.exists(os.path.join(game, name)) for name in ("script.rpyc", "script.rpy")):
+            pass
+        else:
+            need_scripts = "game/: neither script.rpyc nor script.rpy nor a script archive is present; the game cannot start"
+            archived_script = None
+            for name in sorted(os.listdir(game)):
+                if not name.lower().endswith(".rpa"):
+                    continue
+                index = rpa_index(os.path.join(game, name))
+                if index and any(n.lower().endswith((".rpyc", ".rpym")) for n in index):
+                    archived_script = name
+                    break
+            if archived_script:
+                pass
+            else:
+                problems.append(need_scripts)
     for rel in (m.get("performance") or {}).get("converted") or {}:
         if not os.path.exists(os.path.join(game, *rel.split("/"))):
             problems.append("%s: an optimized-to-loose video is missing from game/ - the "
